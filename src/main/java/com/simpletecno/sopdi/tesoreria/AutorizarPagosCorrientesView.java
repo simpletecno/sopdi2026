@@ -689,18 +689,9 @@ public class AutorizarPagosCorrientesView extends VerticalLayout implements View
                     }
                 }
                 if (cuentaItemId != null) {
-                    String idProv = nvlC(anticiposOCContainer.getContainerProperty(itemId, OC_IDPROVEEDOR_OC_PROPERTY).getValue());
-                    String chequeExistente = "";
-                    for (Object id2 : anticiposOCContainer.getItemIds()) {
-                        if (id2.equals(itemId)) continue;
-                        if (nvlC(anticiposOCContainer.getContainerProperty(id2, OC_IDPROVEEDOR_OC_PROPERTY).getValue()).equals(idProv)) {
-                            String ch = nvlC(anticiposOCContainer.getContainerProperty(id2, OC_CHEQUE_OC_PROPERTY).getValue());
-                            if (!ch.isEmpty()) { chequeExistente = ch; break; }
-                        }
-                    }
-                    if (!chequeExistente.isEmpty()) {
-                        anticiposOCContainer.getContainerProperty(itemId, OC_CHEQUE_OC_PROPERTY).setValue(chequeExistente);
-                    } else {
+                    // Cada Orden de Compra genera su propio cheque, aunque sea el mismo
+                    // proveedor: NO se reutiliza el cheque de otra OC.
+                    {
                         String uckStr = nvlC(cuentasBancosContainer.getContainerProperty(cuentaItemId, ULTIMO_CHEQUE_PROPERTY).getValue());
                         if (uckStr.isEmpty()) {
                             Notification.show("La cuenta bancaria no tiene chequera activa.", Notification.Type.WARNING_MESSAGE);
@@ -2462,13 +2453,14 @@ public class AutorizarPagosCorrientesView extends VerticalLayout implements View
         String cuentaBancoMonedaLocal  = String.valueOf(((SopdiUI) mainUI).cuentasContablesDefault.getBancosMonedaLocal());
         String cuentaBancoMonedaExtranjera = String.valueOf(((SopdiUI) mainUI).cuentasContablesDefault.getBancosMonedaExtranjera());
 
-        // Agrupar por (noCheque|idProveedor): mismo cheque + mismo proveedor = una sola partida
+        // Un cheque por Orden de Compra: cada OC genera su propia partida, aunque sea el
+        // mismo proveedor. Se agrupa por OC_ID (cada OC tiene su cheque único).
         LinkedHashMap<String, List<Object>> grupos = new LinkedHashMap<>();
         for (Object itemId : anticiposOCContainer.getItemIds()) {
             String noCheque   = nvlC(anticiposOCContainer.getContainerProperty(itemId, OC_CHEQUE_OC_PROPERTY).getValue());
             if (noCheque.isEmpty()) continue;
-            String idProveedor = nvlC(anticiposOCContainer.getContainerProperty(itemId, OC_IDPROVEEDOR_OC_PROPERTY).getValue());
-            grupos.computeIfAbsent(noCheque + "|" + idProveedor, k -> new ArrayList<>()).add(itemId);
+            String ocId = nvlC(anticiposOCContainer.getContainerProperty(itemId, OC_ID_PROPERTY).getValue());
+            grupos.computeIfAbsent(ocId, k -> new ArrayList<>()).add(itemId);
         }
 
         String codigoPartidaBase = null;
@@ -2917,19 +2909,9 @@ public class AutorizarPagosCorrientesView extends VerticalLayout implements View
             }
             if (cuentaItemId == null) continue;
 
-            String idProv = nvlC(anticiposOCContainer.getContainerProperty(itemId, OC_IDPROVEEDOR_OC_PROPERTY).getValue());
-            String chequeExistente = "";
-            for (Object id2 : anticiposOCContainer.getItemIds()) {
-                if (id2.equals(itemId)) continue;
-                if (nvlC(anticiposOCContainer.getContainerProperty(id2, OC_IDPROVEEDOR_OC_PROPERTY).getValue()).equals(idProv)) {
-                    String ch = nvlC(anticiposOCContainer.getContainerProperty(id2, OC_CHEQUE_OC_PROPERTY).getValue());
-                    if (!ch.isEmpty()) { chequeExistente = ch; break; }
-                }
-            }
-
-            if (!chequeExistente.isEmpty()) {
-                anticiposOCContainer.getContainerProperty(itemId, OC_CHEQUE_OC_PROPERTY).setValue(chequeExistente);
-            } else {
+            // Cada Orden de Compra genera su propio cheque, aunque sea el mismo
+            // proveedor: NO se reutiliza el cheque de otra OC.
+            {
                 String uckStr = nvlC(cuentasBancosContainer.getContainerProperty(cuentaItemId, ULTIMO_CHEQUE_PROPERTY).getValue());
                 if (uckStr.isEmpty()) continue;
                 int uck = Integer.parseInt(uckStr);
