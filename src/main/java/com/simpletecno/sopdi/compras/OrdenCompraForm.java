@@ -260,11 +260,13 @@ public class OrdenCompraForm extends Window {
                     }
                     //                fillGrid();
                 }
-                if((tipoOrdenCompraCbx.getValue().equals("1"))) {// ESTIMACION
-                    singleUpload.setVisible(true);
-                }
-                else {
-                    singleUpload.setVisible(false);
+                if(singleUpload != null) {
+                    if((tipoOrdenCompraCbx.getValue().equals("1"))) {// ESTIMACION
+                        singleUpload.setVisible(true);
+                    }
+                    else {
+                        singleUpload.setVisible(false);
+                    }
                 }
             }
         });
@@ -731,6 +733,7 @@ public class OrdenCompraForm extends Window {
         singleUpload.setImmediate(true);
         singleUpload.getSmartUpload().setUploadButtonCaptions("Cargar archivo (Excel xlsx)", "");
         singleUpload.setEnabled(false);
+        singleUpload.setVisible("1".equals(String.valueOf(tipoOrdenCompraCbx.getValue())));
 
         JavaScript.getCurrent().execute("document.getElementsByClassName('gwt-FileUpload')[0].setAttribute('accept', '.xlx')");
         JavaScript.getCurrent().execute("document.getElementsByClassName('gwt-FileUpload')[0].setAttribute('accept', '.xlsx')");
@@ -1665,6 +1668,11 @@ public class OrdenCompraForm extends Window {
 //                anticipoTxt.focus();
 //                return;
 //            }
+            if(anticipoTxt.getDoubleValueDoNotThrow() > (montoTxt.getDoubleValueDoNotThrow() - retencionIsr)) {
+                Notification.show("EL ANTICIPO NO PUEDE SER MAYOR AL MONTO DE LA ORDEN DE COMPRA.", Notification.Type.WARNING_MESSAGE);
+                anticipoTxt.focus();
+                return;
+            }
             // validacion de anticipo vs retencion isr solo cuando el proveedor es del regimen normal
             if(proveedorCbx.getItem(proveedorCbx.getValue()).getItemProperty("Regimen").getValue() != null) {
                 if(montoTxt.getDoubleValueDoNotThrow() > ((SopdiUI)mainUI).sessionInformation.getDblMontoInicialRetencionIsr()) {
