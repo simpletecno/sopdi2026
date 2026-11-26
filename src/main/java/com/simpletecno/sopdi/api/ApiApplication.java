@@ -27,6 +27,7 @@ public class ApiApplication extends ResourceConfig {
         register(ProveedorResource.class);
         register(ContabilidadPartidaResource.class);
         register(PagoYFacturaResource.class);
+        register(com.simpletecno.sopdi.api.resource.ClienteResource.class);
 
         // Serialización JSON con Jackson
         register(JacksonFeature.class);
@@ -52,8 +53,8 @@ public class ApiApplication extends ResourceConfig {
         OpenAPI openApi = new OpenAPI()
                 .info(new Info()
                         .title("SOPDI REST API")
-                        .version("1.0.0")
-                        .description("API REST para Proveedor y Contabilidad Partida. " +
+                        .version("1.1.0")
+                        .description("API REST para proveedores, clientes por empresa, partidas y operaciones FEL trazables. " +
                                 "Autenticación mediante header **X-API-Key**."))
                 .schemaRequirement("ApiKeyAuth", apiKeyScheme)
                 .addSecurityItem(new SecurityRequirement().addList("ApiKeyAuth"));

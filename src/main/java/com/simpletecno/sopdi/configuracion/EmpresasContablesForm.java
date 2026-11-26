@@ -435,6 +435,15 @@ public class EmpresasContablesForm extends Window {
         apiTabLayout.addComponent(apiTitleLbl);
         apiTabLayout.addComponent(apiInfoLbl);
         apiTabLayout.addComponent(adminApiKeysBtn);
+        Button operacionesApiBtn = new Button("Operaciones API");
+        operacionesApiBtn.addClickListener(event -> {
+            if ("0".equals(idEmpresaEdit)) {
+                Notification.show("Guarde primero la empresa.", Notification.Type.WARNING_MESSAGE);
+                return;
+            }
+            UI.getCurrent().addWindow(new com.simpletecno.sopdi.api.ApiOperacionesForm(idEmpresaEdit, nombreTxt.getValue()));
+        });
+        apiTabLayout.addComponent(operacionesApiBtn);
         return apiTabLayout;
     }
 
