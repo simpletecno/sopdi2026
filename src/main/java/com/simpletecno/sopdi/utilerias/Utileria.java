@@ -31,9 +31,12 @@ import java.util.regex.Pattern;
  */
 public class Utileria {
 
-    public static DecimalFormat numberFormatMoney = new DecimalFormat("#,###,##0.00");
-    public static DecimalFormat numberFormatEntero = new DecimalFormat("######0.00");
-    public static DecimalFormat numberFormatSimple = new DecimalFormat("######0.0");
+    /** Mismo objeto que {@link Numeros#numberFormatMoney}. Código nuevo: usar Numeros. */
+    public static DecimalFormat numberFormatMoney = Numeros.numberFormatMoney;
+    /** Mismo objeto que {@link Numeros#numberFormatEntero}. Código nuevo: usar Numeros. */
+    public static DecimalFormat numberFormatEntero = Numeros.numberFormatEntero;
+    /** Mismo objeto que {@link Numeros#numberFormatSimple}. Código nuevo: usar Numeros. */
+    public static DecimalFormat numberFormatSimple = Numeros.numberFormatSimple;
 
     // Zona horaria explícita para evitar corrimientos de día
     private static final ZoneId ZONE_GT = ZoneId.of("America/Guatemala");
@@ -133,54 +136,31 @@ public class Utileria {
         referencia += String.format("%03d", x);
     }
 
-    /**
-     * Returns the formated form of the number given
-     *
-     * @param numero Double a Combertir en String dos decimales
-     * @return formated String
-     */
+    // ---------- Números: código nuevo debe usar Numeros directamente ----------
+
+    /** Ver {@link Numeros#format(Double)}. */
     public static String format(Double numero) {
-        return Utileria.numberFormatEntero.format(numero + 0.0001);
+        return Numeros.format(numero);
     }
 
+    /** Ver {@link Numeros#format(BigDecimal)}. */
     public static String format(BigDecimal numero) {
-        return Utileria.numberFormatEntero.format(numero);
+        return Numeros.format(numero);
     }
 
-    /**
-     * Returns the formated form of the number given
-     *
-     * @param numero Double a Combertir en String un decimal
-     * @return formated String
-     */
+    /** Ver {@link Numeros#formatSimple(Double)}. */
     public static String formatSimple(Double numero) {
-        return Utileria.numberFormatSimple.format(numero + 0.0001);
+        return Numeros.formatSimple(numero);
     }
 
-    /**
-     * Returns the formated form of the number given
-     *
-     * @param n Numero a redondear a dos decimales
-     * @return BigDecimal Redondeado
-     */
+    /** Ver {@link Numeros#round(Number)}. */
     public static Double round(Number n) {
-        return BigDecimal.valueOf(n.doubleValue())
-                .setScale(2, RoundingMode.HALF_UP)
-                .doubleValue();
+        return Numeros.round(n);
     }
 
-    /**
-     * Returns the formated form of the number given
-     *
-     * @param n     Numero a redondear
-     * @param scale Numero de decimales a redondear
-     * @return BigDecimal Redondeado
-     */
+    /** Ver {@link Numeros#round(Number, int)}. */
     public static double round(Number n, int scale) {
-        if (n == null) throw new IllegalArgumentException("El número no puede ser null");
-        return BigDecimal.valueOf(n.doubleValue())
-                .setScale(scale, RoundingMode.HALF_UP)
-                .doubleValue();
+        return Numeros.round(n, scale);
     }
 
 
@@ -1031,80 +1011,16 @@ public class Utileria {
         return (laFecha.after(hoy) || laFecha.equals(hoy));
     }
 
-    /**
-     * Agreaga un filtro de Texto a una columna de un Grid
-     *
-     * @param filterRow fila de Filto
-     * @param property  propiedad de la columna
-     * @param container container del grid
-     * @param size      largo del input del filtro
-     */
+    // ---------- Filtros de Grid: código nuevo debe usar FiltrosGrid directamente ----------
+
+    /** Ver {@link FiltrosGrid#addTextFilter}. */
     public static void addTextFilter(Grid.HeaderRow filterRow, String property, IndexedContainer container, int size) {
-
-        Grid.HeaderCell cell1 = filterRow.getCell(property);
-
-        TextField filterField1 = new TextField();
-
-        filterField1.addStyleName(ValoTheme.TEXTFIELD_TINY);
-
-        filterField1.setInputPrompt("Filtrar por " + property);
-        if (0 < size) {
-            filterField1.setColumns(size);
-        } else {
-            filterField1.setWidth("85%");
-        }
-        filterField1.addTextChangeListener(change -> {
-                    container.removeContainerFilters(property);
-                    // (Re)create the filter if necessary
-                    if (!change.getText().isEmpty()) {
-                        container.addContainerFilter(
-                                new SimpleStringFilter(property,
-                                        change.getText(), true, false));
-                    }
-                }
-        );
-        cell1.setComponent(filterField1);
+        FiltrosGrid.addTextFilter(filterRow, property, container, size);
     }
 
-    /**
-     * Agreaga un ComboBox de filtro a una columna de un Grid
-     *
-     * @param filterRow fila de Filto
-     * @param property  propiedad de la columna
-     * @param container container del grid
-     */
+    /** Ver {@link FiltrosGrid#addComboFilter}. */
     public static void addComboFilter(Grid.HeaderRow filterRow, String property, IndexedContainer container) {
-
-        Grid.HeaderCell cell = filterRow.getCell(property);
-
-        ComboBox comboFilter = new ComboBox();
-        comboFilter.setInputPrompt("Filtrar por " + property);
-        comboFilter.setNullSelectionAllowed(true);
-        comboFilter.setTextInputAllowed(false); // Opcional: evita que escriban valores libres
-        comboFilter.addStyleName(ValoTheme.COMBOBOX_TINY);
-        comboFilter.setWidth("100%");
-
-        // Agrega valores únicos de la columna al ComboBox
-        Set<Object> uniqueValues = new HashSet<>();
-        for (Object itemId : container.getItemIds()) {
-            Object value = container.getContainerProperty(itemId, property).getValue();
-            if (value != null && !uniqueValues.contains(value)) {
-                uniqueValues.add(value);
-                comboFilter.addItem(value);
-            }
-        }
-
-        // Listener para aplicar el filtro cuando el valor cambia
-        comboFilter.addValueChangeListener(event -> {
-            container.removeContainerFilters(property);
-            Object selected = comboFilter.getValue();
-            if (selected != null) {
-                container.addContainerFilter(new SimpleStringFilter(property, selected.toString(), true, false));
-            }
-        });
-
-        // Colocar el ComboBox en la cabecera
-        cell.setComponent(comboFilter);
+        FiltrosGrid.addComboFilter(filterRow, property, container);
     }
 
     public static String getUUID() {
