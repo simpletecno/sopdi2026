@@ -114,7 +114,10 @@ public class ImportarFelSatView extends VerticalLayout implements View {
         marginInfo = new MarginInfo(true, true, true, true);
 
 //        setCaption(((SopdiUI) mainUI).sessionInformation.getStrCompanyName() + " - Importar archivo EXCEL de planilla de la empresa : " + String.valueOf(selectEmpresa.getValue()));
+
+        setSizeFull();
         setSpacing(true);
+        setMargin(marginInfo);
 
         UploadFinishedHandler handler;
         handler = (InputStream stream, String fileName, String mimeType, long length) -> {
@@ -229,8 +232,10 @@ public class ImportarFelSatView extends VerticalLayout implements View {
 //        facturasFelContainer.addContainerProperty("pdf", String.class, null); //33
 
         facturasFelGrid.setImmediate(true);
-        facturasFelGrid.setHeightMode(HeightMode.ROW);
-        facturasFelGrid.setHeightByRows(10);
+        //facturasFelGrid.setHeightMode(HeightMode.ROW);
+        //facturasFelGrid.setHeightByRows(8);
+        facturasFelGrid.setHeightMode(HeightMode.CSS);
+        facturasFelGrid.setSizeFull();
         facturasFelGrid.setWidth("100%");
         facturasFelGrid.setResponsive(true);
         facturasFelGrid.setEditorBuffered(true);
@@ -309,6 +314,19 @@ public class ImportarFelSatView extends VerticalLayout implements View {
 
         facturasFelGrid.getColumn("id").setHidable(true).setHidden(true);
         facturasFelGrid.getColumn("empresa").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("numeroAutorizacion").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("idProveedor").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("codigoEstablecimiento").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("establecimiento").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("turismoPasaje").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("turismoHospedaje").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("timbrePrensa").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("bomberos").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("bebidasAlcoholicas").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("tabaco").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("cemento").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("bebidasNoAlcoholicas").setHidable(true).setHidden(true);
+        facturasFelGrid.getColumn("tarifaPortuaria").setHidable(true).setHidden(true);
         facturasFelGrid.getColumn("fechaEmision").setExpandRatio(1);
         facturasFelGrid.getColumn("tipoDte").setExpandRatio(1);
         facturasFelGrid.getColumn("idProveedor").setExpandRatio(1);
@@ -323,12 +341,6 @@ public class ImportarFelSatView extends VerticalLayout implements View {
 //        footerFacturas.getCell("proveedor").setText("Total FEL SAT : ");
         footerFacturas.getCell("numeroAutorizacion").setText("0 documentos");
         footerFacturas.getCell("tipoDte").setText("0.00");
-
-        VerticalLayout cargaArchivoLaout = new VerticalLayout();
-        cargaArchivoLaout.setSizeFull();
-        cargaArchivoLaout.setResponsive(true);
-
-        cargaArchivoLaout.addComponent(facturasFelGrid);
 
         HorizontalLayout buttonsLayout = new HorizontalLayout();
         buttonsLayout.setSpacing(true);
@@ -358,11 +370,19 @@ public class ImportarFelSatView extends VerticalLayout implements View {
         buttonsLayout.addComponent(singleUpload);
         buttonsLayout.setComponentAlignment(singleUpload, Alignment.BOTTOM_CENTER);
 
-        cargaArchivoLaout.addComponent(buttonsLayout);
+        VerticalLayout cargaArchivoLaout = new VerticalLayout();
+        cargaArchivoLaout.setSizeFull();
+        cargaArchivoLaout.setResponsive(true);
+
+        cargaArchivoLaout.addComponents(facturasFelGrid, buttonsLayout);
+        cargaArchivoLaout.setComponentAlignment(facturasFelGrid, Alignment.TOP_CENTER);
         cargaArchivoLaout.setComponentAlignment(buttonsLayout, Alignment.BOTTOM_CENTER);
+        cargaArchivoLaout.setExpandRatio(facturasFelGrid, 1.0f);
+        cargaArchivoLaout.setExpandRatio(buttonsLayout, 0.0f);
 
         addComponent(cargaArchivoLaout);
-
+        setComponentAlignment(cargaArchivoLaout, Alignment.TOP_CENTER);
+        setExpandRatio(cargaArchivoLaout, 1.0f);
     }
 
     private void cargarArchivo(File planillaFile) {
@@ -775,7 +795,8 @@ public class ImportarFelSatView extends VerticalLayout implements View {
 
         HorizontalLayout ordenCompraYFormularioLayout = new HorizontalLayout();
         ordenCompraYFormularioLayout.setSpacing(true);
-//        ordenCompraYFormularioLayout.setSizeFull();
+        ordenCompraYFormularioLayout.setSizeFull();
+ //       ordenCompraYFormularioLayout.setHeight("100%");
         ordenCompraYFormularioLayout.setMargin(false);
 
         ordenCompraContainer.addContainerProperty(ID_PROPERTY, String.class, null);
@@ -790,8 +811,9 @@ public class ImportarFelSatView extends VerticalLayout implements View {
         ordenCompraGrid.setImmediate(true);
         ordenCompraGrid.setSelectionMode(Grid.SelectionMode.SINGLE);
         ordenCompraGrid.setDescription("Seleccione un registro.");
-        ordenCompraGrid.setHeightMode(HeightMode.ROW);
-        ordenCompraGrid.setHeightByRows(5);
+        ordenCompraGrid.setHeight("100%");
+ //       ordenCompraGrid.setHeightMode(HeightMode.ROW);
+ //       ordenCompraGrid.setHeightByRows(5);
         ordenCompraGrid.setResponsive(true);
         ordenCompraGrid.setEditorBuffered(false);
         ordenCompraGrid.getColumn(ID_PROPERTY).setHidable(true).setHidden(true);
@@ -830,6 +852,7 @@ public class ImportarFelSatView extends VerticalLayout implements View {
 
         addComponent(ordenCompraYFormularioLayout);
         setComponentAlignment(ordenCompraYFormularioLayout, Alignment.BOTTOM_CENTER);
+        setExpandRatio(ordenCompraYFormularioLayout, 0.5f);
 
         formLayout = new FormLayout();
 //        formLayout.setSizeUndefined();
