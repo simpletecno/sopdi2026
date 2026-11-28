@@ -7,18 +7,60 @@ import io.swagger.v3.oas.annotations.media.Schema;
 @Schema(description = "Respuesta del endpoint pagoyfactura")
 public class PagoYFacturaResponse {
 
+    @Schema(description = "Identificador de la operación consultable")
+    private String idOperacion;
+    @Schema(description = "Estado de procesamiento; COMPLETADA confirma las escrituras locales")
+    private String estado;
+    @Schema(description = "Folio reservado una sola vez e identificador enviado a INFILE")
+    private String codigoPartida;
+    @Schema(description = "Referencia externa dentro de la empresa")
+    private String idTransaction;
+
+    public String getIdOperacion() {
+        return idOperacion;
+    }
+
+    public void setIdOperacion(String value) {
+        idOperacion = value;
+    }
+
+    public String getEstado() {
+        return estado;
+    }
+
+    public void setEstado(String value) {
+        estado = value;
+    }
+
+    public String getCodigoPartida() {
+        return codigoPartida;
+    }
+
+    public void setCodigoPartida(String value) {
+        codigoPartida = value;
+    }
+
+    public String getIdTransaction() {
+        return idTransaction;
+    }
+
+    public void setIdTransaction(String value) {
+        idTransaction = value;
+    }
+
+
     @Schema(
-        description = "Código de resultado: **0** = ocurrió un error (ver campo `mensaje`), **1** = resultado exitoso.",
-        example = "1",
-        allowableValues = {"0", "1"}
+            description = "Código de resultado: **0** = operación no completada (incluye pendientes), **1** = COMPLETADA; consultar estado y HTTP.",
+            example = "1",
+            allowableValues = {"0", "1"}
     )
     private Integer codigo;
 
     @Schema(
-        description = "PDF de la factura FEL certificada por INFILE, codificado en Base64. " +
-                      "Decodificar el string con Base64 para obtener el archivo PDF. " +
-                      "Solo presente cuando `codigo` = 1.",
-        example = "JVBERi0xLjQKJeLjz9MKMSAwIG9iago..."
+            description = "PDF de la factura FEL certificada por INFILE, codificado en Base64. " +
+                    "Decodificar el string con Base64 para obtener el archivo PDF. " +
+                    "Solo presente cuando `codigo` = 1.",
+            example = "JVBERi0xLjQKJeLjz9MKMSAwIG9iago..."
     )
     private String pdfBase64;
 
@@ -34,21 +76,51 @@ public class PagoYFacturaResponse {
     @Schema(description = "Mensaje descriptivo del resultado", example = "Factura certificada exitosamente")
     private String mensaje;
 
-    public Integer getCodigo() { return codigo; }
-    public void setCodigo(Integer codigo) { this.codigo = codigo; }
+    public Integer getCodigo() {
+        return codigo;
+    }
 
-    public String getPdfBase64() { return pdfBase64; }
-    public void setPdfBase64(String pdfBase64) { this.pdfBase64 = pdfBase64; }
+    public void setCodigo(Integer codigo) {
+        this.codigo = codigo;
+    }
 
-    public String getUuid() { return uuid; }
-    public void setUuid(String uuid) { this.uuid = uuid; }
+    public String getPdfBase64() {
+        return pdfBase64;
+    }
 
-    public String getSerie() { return serie; }
-    public void setSerie(String serie) { this.serie = serie; }
+    public void setPdfBase64(String pdfBase64) {
+        this.pdfBase64 = pdfBase64;
+    }
 
-    public Long getNumero() { return numero; }
-    public void setNumero(Long numero) { this.numero = numero; }
+    public String getUuid() {
+        return uuid;
+    }
 
-    public String getMensaje() { return mensaje; }
-    public void setMensaje(String mensaje) { this.mensaje = mensaje; }
+    public void setUuid(String uuid) {
+        this.uuid = uuid;
+    }
+
+    public String getSerie() {
+        return serie;
+    }
+
+    public void setSerie(String serie) {
+        this.serie = serie;
+    }
+
+    public Long getNumero() {
+        return numero;
+    }
+
+    public void setNumero(Long numero) {
+        this.numero = numero;
+    }
+
+    public String getMensaje() {
+        return mensaje;
+    }
+
+    public void setMensaje(String mensaje) {
+        this.mensaje = mensaje;
+    }
 }

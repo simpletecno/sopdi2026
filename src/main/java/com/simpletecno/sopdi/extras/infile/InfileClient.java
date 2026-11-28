@@ -38,6 +38,8 @@ public class InfileClient {
     BigDecimal montoExencionIva;
     // USO EXCLUSIVO DE CIVA
 
+    private boolean envioIniciado;
+    private int ultimoHttp;
     private String respuesta;
     private JSONObject jsonRespuesta;  // variable global para guardar la respuesta
 
@@ -48,6 +50,18 @@ public class InfileClient {
 
     public InfileClient(Emisor emisor) {
         this.emisor = emisor;
+    }
+
+    /** Variante para REST; las interfaces booleanas anteriores se conservan. */
+    public CertificacionResultado generarDocumentoBaseDetallado(Receptor receptor, String identificador,
+            List<Producto> productos, String tipoDocumento, String adenda, Date fecha, String moneda, Double cambio) {
+        // Cada intento se clasifica con los datos de su propio envío.
+        envioIniciado = false;
+        ultimoHttp = 0;
+        respuesta = null;
+        jsonRespuesta = null;
+        generarDocumentoBase(receptor, identificador, productos, tipoDocumento, adenda, fecha, moneda, cambio);
+        return CertificacionResultado.analizar(respuesta, ultimoHttp, envioIniciado);
     }
 
     public boolean generarDocumentoBase(Receptor receptor, String identificador, List<Producto> productos, String tipoDocumento,
@@ -122,6 +136,10 @@ public class InfileClient {
     private boolean generarDocumento(Receptor receptor, String identificador, List<Producto> productos, String tipoDocumento, String adenda, String UUID,
                                      String serie, String numero, Date FechaEmision, Date fechaDependienteEmision, String Moneda, Double TipoCambio,
                                      String razon, Map<Integer, Integer> frasesDocumento, boolean usarFrasesDocumento) {
+        respuesta = null;
+        jsonRespuesta = null;
+        envioIniciado = false;
+        ultimoHttp = 0;
         try {
 
             fechaHoraEmision = FechaEmision;
@@ -171,9 +189,10 @@ public class InfileClient {
             );
 
 
-            System.out.println("XML generado:\n" + xmlContent);
+            Logger.getLogger(getClass().getName()).fine("Documento FEL preparado");
 
-            // Enviar XML
+            // A partir de aquí un fallo puede ocultar una certificación remota.
+            envioIniciado = true;
             try (OutputStream os = conn.getOutputStream()) {
                 byte[] input = xmlContent.getBytes(StandardCharsets.UTF_8);
                 os.write(input, 0, input.length);
@@ -181,6 +200,7 @@ public class InfileClient {
 
             // Leer respuesta
             int responseCode = conn.getResponseCode();
+            ultimoHttp = responseCode;
             InputStream responseStream = (responseCode == 200) ? conn.getInputStream() : conn.getErrorStream();
             BufferedReader in = new BufferedReader(new InputStreamReader(responseStream));
             String inputLine;
@@ -192,8 +212,7 @@ public class InfileClient {
             in.close();
 
             // Mostrar respuesta
-            System.out.println("Respuesta del servidor:");
-            System.out.println(response);
+            Logger.getLogger(getClass().getName()).fine("Respuesta FEL recibida");
 
             respuesta = response.toString();
 
@@ -254,7 +273,7 @@ public class InfileClient {
         xml.append("<dte:DatosGenerales CodigoMoneda=\"").append(moneda).append("\" FechaHoraEmision=\"").append(fechaHoraEmisionStr);
         switch (tipoDocumento) {
             case "RDON":
-                xml.append("\" Tipo=\"").append(tipoDocumento).append("\" TipoPersoneria=\"").append(emisor.getTipoPersoneria()).append("\"\n");
+                xml.append("\" Tipo=\"").append(tipoDocumento).append("\" TipoPersoneria=\"").append(esc(emisor.getTipoPersoneria())).append("\"\n");
                 break;
             case "FACT":
             case "CIVA":
@@ -266,26 +285,26 @@ public class InfileClient {
                 xml.append("\" Tipo=\"").append("ERROR").append("\"");
         }
         xml.append("></dte:DatosGenerales>");
-        xml.append("<dte:Emisor AfiliacionIVA=\"").append(emisor.getAfiliacionIVA()).append("\" CodigoEstablecimiento=\"1\" ");
-        xml.append( "CorreoEmisor=\"").append(emisor.getCorreo()).append("\" NITEmisor=\"").append(emisor.getNit());
-        xml.append("\" NombreComercial=\"").append(emisor.getNombreComercial()).append("\" NombreEmisor=\"").append(emisor.getNombre()).append("\">\n");
+        xml.append("<dte:Emisor AfiliacionIVA=\"").append(esc(emisor.getAfiliacionIVA())).append("\" CodigoEstablecimiento=\"1\" ");
+        xml.append( "CorreoEmisor=\"").append(esc(emisor.getCorreo())).append("\" NITEmisor=\"").append(esc(emisor.getNit()));
+        xml.append("\" NombreComercial=\"").append(esc(emisor.getNombreComercial())).append("\" NombreEmisor=\"").append(esc(emisor.getNombre())).append("\">\n");
         xml.append("<dte:DireccionEmisor>\n");
-        xml.append("<dte:Direccion>").append(emisor.getDireccion().getDireccion()).append("</dte:Direccion>\n");
-        xml.append("<dte:CodigoPostal>").append(emisor.getDireccion().getCodigoPostal()).append("</dte:CodigoPostal>\n");
-        xml.append("<dte:Municipio>").append(emisor.getDireccion().getMunicipio()).append("</dte:Municipio>\n");
-        xml.append("<dte:Departamento>").append(emisor.getDireccion().getDepartamento()).append("</dte:Departamento>\n");
-        xml.append("<dte:Pais>").append(emisor.getDireccion().getPais()).append("</dte:Pais>\n");
+        xml.append("<dte:Direccion>").append(esc(emisor.getDireccion().getDireccion())).append("</dte:Direccion>\n");
+        xml.append("<dte:CodigoPostal>").append(esc(emisor.getDireccion().getCodigoPostal())).append("</dte:CodigoPostal>\n");
+        xml.append("<dte:Municipio>").append(esc(emisor.getDireccion().getMunicipio())).append("</dte:Municipio>\n");
+        xml.append("<dte:Departamento>").append(esc(emisor.getDireccion().getDepartamento())).append("</dte:Departamento>\n");
+        xml.append("<dte:Pais>").append(esc(emisor.getDireccion().getPais())).append("</dte:Pais>\n");
         xml.append("</dte:DireccionEmisor>\n");
         xml.append("</dte:Emisor>\n");
 
-        xml.append("<dte:Receptor CorreoReceptor=\"").append(receptor.getCorreo()).append("\" IDReceptor=\"").append(receptor.getNit());
-        xml.append("\" NombreReceptor=\"").append(receptor.getNombre()).append("\">\n");
+        xml.append("<dte:Receptor CorreoReceptor=\"").append(esc(receptor.getCorreo())).append("\" IDReceptor=\"").append(esc(receptor.getNit()));
+        xml.append("\" NombreReceptor=\"").append(esc(receptor.getNombre())).append("\">\n");
         xml.append("<dte:DireccionReceptor>\n");
-        xml.append("<dte:Direccion>").append(receptor.getDireccion().getDireccion()).append("</dte:Direccion>\n");
-        xml.append("<dte:CodigoPostal>").append(receptor.getDireccion().getCodigoPostal()).append("</dte:CodigoPostal>\n");
-        xml.append("<dte:Municipio>").append(receptor.getDireccion().getMunicipio()).append("</dte:Municipio>\n");
-        xml.append("<dte:Departamento>").append(receptor.getDireccion().getDepartamento()).append("</dte:Departamento>\n");
-        xml.append("<dte:Pais>").append(receptor.getDireccion().getPais()).append("</dte:Pais>\n");
+        xml.append("<dte:Direccion>").append(esc(receptor.getDireccion().getDireccion())).append("</dte:Direccion>\n");
+        xml.append("<dte:CodigoPostal>").append(esc(receptor.getDireccion().getCodigoPostal())).append("</dte:CodigoPostal>\n");
+        xml.append("<dte:Municipio>").append(esc(receptor.getDireccion().getMunicipio())).append("</dte:Municipio>\n");
+        xml.append("<dte:Departamento>").append(esc(receptor.getDireccion().getDepartamento())).append("</dte:Departamento>\n");
+        xml.append("<dte:Pais>").append(esc(receptor.getDireccion().getPais())).append("</dte:Pais>\n");
         xml.append("</dte:DireccionReceptor>\n");
         xml.append("</dte:Receptor>\n");
 //-------------------------------- Frases --------------------------------
@@ -335,15 +354,21 @@ public class InfileClient {
                 impuestoProducto = totalProducto.subtract(gravableProducto).setScale(MONEY_SCALE, RM);
             }
 
+            if (tipoDocumento.equals("FACT") || tipoDocumento.equals("NCRE") || tipoDocumento.equals("RDON")) {
+                boolean exento = esExentoIva || tipoDocumento.equals("RDON");
+                gravableProducto = CalculoFiscal.base(totalProducto, exento);
+                impuestoProducto = CalculoFiscal.iva(totalProducto, exento);
+            }
             total = total.add(totalProducto);
-            totalIVA = totalIVA.add(impuestoProducto.multiply(BigDecimal.valueOf(p.getCantidad())));
+            totalIVA = totalIVA.add((tipoDocumento.equals("FACT") || tipoDocumento.equals("NCRE") || tipoDocumento.equals("RDON"))
+                    ? impuestoProducto : impuestoProducto.multiply(BigDecimal.valueOf(p.getCantidad())));
 
-            xml.append("    <dte:Item BienOServicio=\"").append(p.getBienOServicio()).append("\" NumeroLinea=\"").append(linea++).append("\">\n");
+            xml.append("    <dte:Item BienOServicio=\"").append(esc(p.getBienOServicio())).append("\" NumeroLinea=\"").append(linea++).append("\">\n");
             xml.append("      <dte:Cantidad>").append(p.getCantidad()).append("</dte:Cantidad>\n");
             xml.append("      <dte:UnidadMedida>UND</dte:UnidadMedida>\n");
-            xml.append("      <dte:Descripcion>").append(p.getNombre()).append(" ").append(p.getComentario()).append("</dte:Descripcion>\n");
-            xml.append("      <dte:PrecioUnitario>").append(String.format("%.2f", precioProducto)).append("</dte:PrecioUnitario>\n");
-            xml.append("      <dte:Precio>").append(String.format("%.2f", totalProducto)).append("</dte:Precio>\n");
+            xml.append("      <dte:Descripcion>").append(esc(p.getNombre())).append(" ").append(esc(p.getComentario())).append("</dte:Descripcion>\n");
+            xml.append("      <dte:PrecioUnitario>").append(String.format(Locale.ROOT, "%.2f", precioProducto)).append("</dte:PrecioUnitario>\n");
+            xml.append("      <dte:Precio>").append(String.format(Locale.ROOT, "%.2f", totalProducto)).append("</dte:Precio>\n");
             xml.append("      <dte:Descuento>0.00</dte:Descuento>\n");
 
             if (!tipoDocumento.equals("RDON")) {
@@ -355,13 +380,13 @@ public class InfileClient {
                 } else {
                     xml.append("          <dte:CodigoUnidadGravable>1</dte:CodigoUnidadGravable>\n");
                 }
-                xml.append("          <dte:MontoGravable>").append(String.format("%.2f", gravableProducto)).append("</dte:MontoGravable>\n");
-                xml.append("          <dte:MontoImpuesto>").append(String.format("%.2f", impuestoProducto)).append("</dte:MontoImpuesto>\n");
+                xml.append("          <dte:MontoGravable>").append(String.format(Locale.ROOT, "%.2f", gravableProducto)).append("</dte:MontoGravable>\n");
+                xml.append("          <dte:MontoImpuesto>").append(String.format(Locale.ROOT, "%.2f", impuestoProducto)).append("</dte:MontoImpuesto>\n");
                 xml.append("        </dte:Impuesto>\n");
                 xml.append("      </dte:Impuestos>\n");
             }
 
-            xml.append("      <dte:Total>").append(String.format("%.2f", totalProducto)).append("</dte:Total>\n");
+            xml.append("      <dte:Total>").append(String.format(Locale.ROOT, "%.2f", totalProducto)).append("</dte:Total>\n");
             xml.append("    </dte:Item>\n");
         }
 
@@ -370,10 +395,10 @@ public class InfileClient {
 
         if (!tipoDocumento.equals("RDON")) {
             xml.append("      <dte:TotalImpuestos>\n");
-            xml.append("        <dte:TotalImpuesto NombreCorto=\"IVA\" TotalMontoImpuesto=\"").append(String.format("%.2f", totalIVA)).append("\"></dte:TotalImpuesto>\n");
+            xml.append("        <dte:TotalImpuesto NombreCorto=\"IVA\" TotalMontoImpuesto=\"").append(String.format(Locale.ROOT, "%.2f", totalIVA)).append("\"></dte:TotalImpuesto>\n");
             xml.append("      </dte:TotalImpuestos>\n");
         }
-        xml.append("       <dte:GranTotal>").append(String.format("%.2f", total)).append("</dte:GranTotal>\n");
+        xml.append("       <dte:GranTotal>").append(String.format(Locale.ROOT, "%.2f", total)).append("</dte:GranTotal>\n");
         xml.append("    </dte:Totales>\n");
 
 //-------------------------------- Complementos y Referencias -----------------------------
@@ -409,12 +434,12 @@ public class InfileClient {
 
         if (tieneAdenda || tieneTipoCambio) {
             xml.append("<dte:Adenda>\n");
-            xml.append("  <Codigo_cliente>").append(receptor.getNombre()).append("</Codigo_cliente>\n");
+            xml.append("  <Codigo_cliente>").append(esc(receptor.getNombre())).append("</Codigo_cliente>\n");
             if (tieneAdenda) {
                 xml.append("  <Observaciones>").append(esc(adenda)).append("</Observaciones>\n");
             }
             if (tieneTipoCambio) {
-                xml.append("  <TipoCambio>").append(String.format("%.4f", tipoCambio)).append("</TipoCambio>\n");
+                xml.append("  <TipoCambio>").append(String.format(Locale.ROOT, "%.4f", tipoCambio)).append("</TipoCambio>\n");
             }
             xml.append("</dte:Adenda>\n");
         }
@@ -459,7 +484,7 @@ public class InfileClient {
             xml.append("                          ID=\"DatosAnulacion\"\n");
             xml.append("                          IDReceptor=\"").append(idReceptor).append("\"\n");
             xml.append("                          MotivoAnulacion=\"").append(motivoAnulacion).append("\"\n");
-            xml.append("                          NITEmisor=\"").append(emisor.getNit()).append("\"\n");
+            xml.append("                          NITEmisor=\"").append(esc(emisor.getNit())).append("\"\n");
             xml.append("                          NumeroDocumentoAAnular=\"").append(numeroDocumentoAAnular).append("\" />\n");
             xml.append("    </dte:AnulacionDTE>\n");
             xml.append("  </dte:SAT>\n");

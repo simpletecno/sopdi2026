@@ -1,44 +1,38 @@
 package com.simpletecno.sopdi.utilerias;
 
 import com.vaadin.data.util.IndexedContainer;
-import com.vaadin.data.util.filter.SimpleStringFilter;
-import com.vaadin.ui.ComboBox;
 import com.vaadin.ui.Grid;
-import com.vaadin.ui.TextField;
-import com.vaadin.ui.themes.ValoTheme;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.net.InetAddress;
 import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.text.DecimalFormat;
 import java.text.SimpleDateFormat;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Clase Utileria, contiene varios metodos utiles para el programa, como la
- * obtencion de fechas en formatos especiales.
+ * Clase Utileria, contiene varios metodos utiles para el programa.
+ *
+ * <p>El código por tema vive ahora en clases propias y aquí solo quedan métodos que
+ * delegan en ellas, para no romper a quienes ya usan Utileria. Código nuevo debe usar
+ * directamente: {@link Fechas}, {@link Numeros}, {@link CodigoPartida}, {@link FiltrosGrid}.</p>
+ *
+ * <p>Lo propio de Utileria: referencia/autorización de instancia, rellenaString,
+ * escribirLog, código postal, UUID, IP local y limpieza de caracteres.</p>
  *
  * @author (jaguirre )
  */
 public class Utileria {
 
-    public static DecimalFormat numberFormatMoney = new DecimalFormat("#,###,##0.00");
-    public static DecimalFormat numberFormatEntero = new DecimalFormat("######0.00");
-    public static DecimalFormat numberFormatSimple = new DecimalFormat("######0.0");
-
-    // Zona horaria explícita para evitar corrimientos de día
-    private static final ZoneId ZONE_GT = ZoneId.of("America/Guatemala");
-    private static final DateTimeFormatter FMT_BASICO = DateTimeFormatter.BASIC_ISO_DATE; // "YYYYMMDD"
-
+    /** Mismo objeto que {@link Numeros#numberFormatMoney}. Código nuevo: usar Numeros. */
+    public static DecimalFormat numberFormatMoney = Numeros.numberFormatMoney;
+    /** Mismo objeto que {@link Numeros#numberFormatEntero}. Código nuevo: usar Numeros. */
+    public static DecimalFormat numberFormatEntero = Numeros.numberFormatEntero;
+    /** Mismo objeto que {@link Numeros#numberFormatSimple}. Código nuevo: usar Numeros. */
+    public static DecimalFormat numberFormatSimple = Numeros.numberFormatSimple;
 
     private String referencia = "";
 
@@ -133,54 +127,31 @@ public class Utileria {
         referencia += String.format("%03d", x);
     }
 
-    /**
-     * Returns the formated form of the number given
-     *
-     * @param numero Double a Combertir en String dos decimales
-     * @return formated String
-     */
+    // ---------- Números: código nuevo debe usar Numeros directamente ----------
+
+    /** Ver {@link Numeros#format(Double)}. */
     public static String format(Double numero) {
-        return Utileria.numberFormatEntero.format(numero + 0.0001);
+        return Numeros.format(numero);
     }
 
+    /** Ver {@link Numeros#format(BigDecimal)}. */
     public static String format(BigDecimal numero) {
-        return Utileria.numberFormatEntero.format(numero);
+        return Numeros.format(numero);
     }
 
-    /**
-     * Returns the formated form of the number given
-     *
-     * @param numero Double a Combertir en String un decimal
-     * @return formated String
-     */
+    /** Ver {@link Numeros#formatSimple(Double)}. */
     public static String formatSimple(Double numero) {
-        return Utileria.numberFormatSimple.format(numero + 0.0001);
+        return Numeros.formatSimple(numero);
     }
 
-    /**
-     * Returns the formated form of the number given
-     *
-     * @param n Numero a redondear a dos decimales
-     * @return BigDecimal Redondeado
-     */
+    /** Ver {@link Numeros#round(Number)}. */
     public static Double round(Number n) {
-        return BigDecimal.valueOf(n.doubleValue())
-                .setScale(2, RoundingMode.HALF_UP)
-                .doubleValue();
+        return Numeros.round(n);
     }
 
-    /**
-     * Returns the formated form of the number given
-     *
-     * @param n     Numero a redondear
-     * @param scale Numero de decimales a redondear
-     * @return BigDecimal Redondeado
-     */
+    /** Ver {@link Numeros#round(Number, int)}. */
     public static double round(Number n, int scale) {
-        if (n == null) throw new IllegalArgumentException("El número no puede ser null");
-        return BigDecimal.valueOf(n.doubleValue())
-                .setScale(scale, RoundingMode.HALF_UP)
-                .doubleValue();
+        return Numeros.round(n, scale);
     }
 
 
@@ -204,462 +175,157 @@ public class Utileria {
         return autorizacion;
     }
 
-    /**
-     * Retorna la fecha del sistema en formato yyyy/mm/dd
-     *
-     * @return la fecha del sistema en formato yyyy/mm/dd
-     */
+    /** Ver {@link Fechas#getFecha}. */
     public String getFecha() {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-
-        String fecha;
-        fecha = String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-        fecha += "/";
-        fecha += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fecha += "/";
-        fecha += String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-
-        return fecha;
+        return Fechas.getFecha();
     }
 
+    /** Ver {@link Fechas#getStaticFecha}. */
     public static String getStaticFecha() {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-
-        String fecha;
-
-        fecha = String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-        fecha += "/";
-        fecha += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fecha += "/";
-        fecha += String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-
-        return fecha;
+        return Fechas.getStaticFecha();
     }
 
-    /**
-     * Retorna un string dd/mm/yyyy conteniendo el valor dateToConvert enviado
-     * dd/mm/yy
-     *
-     * @return la fecha del sistema en formato dd/mm/yy
-     */
+    /** Ver {@link Fechas#getStaticFecha}. */
     public static String getStaticFecha(Date dateToConvert) {
-        if (dateToConvert == null) return "";
-
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateToConvert);
-
-        String fecha;
-        fecha = String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-        fecha += "/";
-        fecha += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fecha += "/";
-        fecha += String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-
-        return fecha;
+        return Fechas.getStaticFecha(dateToConvert);
     }
 
+    /** Ver {@link Fechas#getStaticMes}. */
     public static String getStaticMes(Date dateToConvert) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateToConvert);
-        return String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
+        return Fechas.getStaticMes(dateToConvert);
     }
 
+    /** Ver {@link Fechas#getStaticAno}. */
     public static String getStaticAno(Date dateToConvert) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateToConvert);
-        return String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
+        return Fechas.getStaticAno(dateToConvert);
     }
 
+    /** Ver {@link Fechas#getStaticUltimoDiaDelMes}. */
     public static int getStaticUltimoDiaDelMes(Date dateToConvert) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateToConvert);
-
-        return today.getActualMaximum(java.util.GregorianCalendar.DAY_OF_MONTH);
+        return Fechas.getStaticUltimoDiaDelMes(dateToConvert);
     }
 
 
-    /**
-     * Retorna un string dd/mm/yyyy conteniendo el valor dateToConvert enviado
-     * dd/mm/yy
-     *
-     * @return la fecha del sistema en formato dd/mm/yy
-     */
+    /** Ver {@link Fechas#getFecha}. */
     public String getFecha(Date dateToConvert) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateToConvert);
-
-        String fecha;
-        fecha = String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-        fecha += "/";
-        fecha += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fecha += "/";
-        fecha += String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-
-        return fecha;
+        return Fechas.getFecha(dateToConvert);
     }
 
-    /**
-     * Retorna un string mm/dd/yyyy conteniendo el valor dateToConvert enviado
-     * mm/dd/yyyy
-     *
-     * @return la fecha del sistema en formato mm/dd/yyyy
-     */
+    /** Ver {@link Fechas#getFecha_mmddyyy}. */
     public String getFecha_mmddyyy() {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(new Date());
-
-        String fecha = "";
-        fecha = String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fecha += "/";
-        fecha += String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-        fecha += "/";
-        fecha += String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-
-        return fecha;
+        return Fechas.getFecha_mmddyyy();
     }
 
-    /**
-     * Retorna un string yyyy/mm/dd conteniendo el valor dateToConvert enviado
-     * dd/mm/yy
-     *
-     * @return la fecha en formato yyyy/mm/dd
-     */
+    /** Ver {@link Fechas#getFechaYYYYMMDD}. */
     public String getFechaYYYYMMDD(Date dateToConvert) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateToConvert);
-
-        String fecha;
-        fecha = String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-        fecha += "/";
-        fecha += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fecha += "/";
-        fecha += String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-
-        return fecha;
+        return Fechas.getFechaYYYYMMDD(dateToConvert);
     }
 
-    /**
-     * Retorna un string yyyy-mm-dd conteniendo el valor dateToConvert enviado
-     * dd-mm-yy
-     *
-     * @param dateToConvert
-     * @return la fecha en formato yyyy-mm-dd
-     */
+    /** Ver {@link Fechas#getFechaYYYYMMDD_1}. */
     public static String getFechaYYYYMMDD_1(Date dateToConvert) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateToConvert);
-
-        String fecha;
-        fecha = String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-        fecha += "-";
-        fecha += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fecha += "-";
-        fecha += String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-
-        return fecha;
+        return Fechas.getFechaYYYYMMDD_1(dateToConvert);
     }
 
 
-    /**
-     * Retorna un string yyyy-mm-dd HH:MM:SS conteniendo el valor dateToConvert
-     *
-     * @param dateToConvert
-     * @return la fecha en formato yyyy-mm-dd HH:MM:SS
-     */
+    /** Ver {@link Fechas#getFechaYYYYMMDDHHMMSS}. */
     public static String getFechaYYYYMMDDHHMMSS(Date dateToConvert) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateToConvert);
-
-        String fechaHora;
-        fechaHora = String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-        fechaHora += "-";
-        fechaHora += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fechaHora += "-";
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-        fechaHora += " ";
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.HOUR_OF_DAY));
-        fechaHora += ":";
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.MINUTE));
-        fechaHora += ":";
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.SECOND));
-        System.out.println("fechaHora=" + fechaHora);
-        return fechaHora;
+        return Fechas.getFechaYYYYMMDDHHMMSS(dateToConvert);
     }
 
-    /**
-     * Para la fecha de nacimiento
-     *
-     * @return campo Date con la fecha 1990-01-01
-     */
+    /** Ver {@link Fechas#getPastDate}. */
     public Date getPastDate() {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.set(1990, 1, 1);
-
-        return today.getTime();
+        return Fechas.getPastDate();
     }
 
-    /**
-     * Retorna la hora del sistema en formato HHmmss
-     *
-     * @return la hora del sistema en formato HHmmss
-     */
+    /** Ver {@link Fechas#getHora}. */
     public String getHora() {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-
-        String hora;
-        hora = String.format("%02d", today.get(java.util.GregorianCalendar.HOUR_OF_DAY));
-        hora += String.format("%02d", today.get(java.util.GregorianCalendar.MINUTE));
-        hora += String.format("%02d", today.get(java.util.GregorianCalendar.SECOND));
-
-        return hora;
+        return Fechas.getHora();
     }
 
-    /**
-     * Retorna la hora del sistema en formato HH:mm:ss
-     *
-     * @return la hora del sistema en formato HH:mm:ss
-     */
+    /** Ver {@link Fechas#getHora_1}. */
     public static String getHora_1(Date dateToConvert) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateToConvert);
-
-        String hora;
-        hora = String.format("%02d", today.get(java.util.GregorianCalendar.HOUR_OF_DAY));
-        hora += ":";
-        hora += String.format("%02d", today.get(java.util.GregorianCalendar.MINUTE));
-        hora += ":";
-        hora += String.format("%02d", today.get(java.util.GregorianCalendar.SECOND));
-
-        return hora;
+        return Fechas.getHora_1(dateToConvert);
     }
 
-    /**
-     * Retorna la fecha y la hora del sistema en formato yyyy/mm/yy HH:mm:ss
-     *
-     * @return la fecha y la hora del sistema en formato yyyy/mm/yy HH:mm:ss
-     */
+    /** Ver {@link Fechas#getFechaHoraFormateada}. */
     public String getFechaHoraFormateada() {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-
-        String fechaHora;
-        fechaHora = String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-        fechaHora += "/";
-        fechaHora += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fechaHora += "/";
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-        fechaHora += " ";
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.HOUR_OF_DAY));
-        fechaHora += ":";
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.MINUTE));
-        fechaHora += ":";
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.SECOND));
-
-        return fechaHora;
+        return Fechas.getFechaHoraFormateada();
     }
 
-    /**
-     * Retorna la fecha y la hora del sistema en formato yyyymmddHHmmss
-     *
-     * @return la fecha y hora del sistema en formato yyyymmddHHmmss
-     */
+    /** Ver {@link Fechas#getFechaHoraSinFormato}. */
     public String getFechaHoraSinFormato() {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-
-        String fechaHora;
-        fechaHora = String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-        fechaHora += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.HOUR_OF_DAY));
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.MINUTE));
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.SECOND));
-
-        return fechaHora;
+        return Fechas.getFechaHoraSinFormato();
     }
 
-    /**
-     * Retorna la fecha y la hora del sistema en formato yyyymmddHHmmss
-     *
-     * @return la fecha y hora del sistema en formato yyyymmddHHmmss
-     */
+    /** Ver {@link Fechas#getFechaHoraSinFormato}. */
     public String getFechaHoraSinFormato(Date laFecha) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(laFecha);
-
-        String fechaHora;
-        fechaHora = String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-        fechaHora += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.HOUR_OF_DAY));
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.MINUTE));
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.SECOND));
-
-        return fechaHora;
+        return Fechas.getFechaHoraSinFormato(laFecha);
     }
 
-    /**
-     * Retorna la fecha y la hora del sistema en formato yyyymmdd
-     *
-     * @return la fecha y hora del sistema en formato yyyymmdd
-     */
+    /** Ver {@link Fechas#getFechaSinFormato}. */
     public String getFechaSinFormato(Date laFecha) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(laFecha);
-
-        String fechaHora;
-        fechaHora = String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-        fechaHora += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-
-        return fechaHora;
+        return Fechas.getFechaSinFormato(laFecha);
     }
 
-    /**
-     * Retorna la fecha dada en formato ddmmyyyy
-     *
-     * @return la fecha dada en formato ddmmyyyy
-     */
+    /** Ver {@link Fechas#getFechaSinFormato_v2}. */
     public String getFechaSinFormato_v2(Date laFecha) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(laFecha);
-
-        String fechaHora;
-        fechaHora = String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-        fechaHora += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fechaHora += String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-
-        return fechaHora;
+        return Fechas.getFechaSinFormato_v2(laFecha);
     }
 
-    /**
-     * Retorna un string mm/yyyy conteniendo el valor dateToConvert enviado
-     * mm/dd/yyyy
-     *
-     * @return la fecha del sistema en formato mm/yyyy
-     */
+    /** Ver {@link Fechas#getFecha_mmyyy}. */
     public String getFecha_mmyyy(Date laFecha) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(laFecha);
-
-        String fecha;
-        fecha = String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fecha += "/";
-        fecha += String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-
-        return fecha;
+        return Fechas.getFecha_mmyyy(laFecha);
     }
 
+    /** Ver {@link Fechas#getPrimerDiaDelMes}. */
     public static Date getPrimerDiaDelMes() {
-        Calendar cal = Calendar.getInstance();
-        cal.set(cal.get(Calendar.YEAR),
-                cal.get(Calendar.MONTH),
-                cal.getActualMinimum(Calendar.DAY_OF_MONTH),
-                cal.getMinimum(Calendar.HOUR_OF_DAY),
-                cal.getMinimum(Calendar.MINUTE),
-                cal.getMinimum(Calendar.SECOND));
-        return cal.getTime();
+        return Fechas.getPrimerDiaDelMes();
     }
 
+    /** Ver {@link Fechas#getUltimoDiaDelMes}. */
     public static Date getUltimoDiaDelMes() {
-        Calendar cal = Calendar.getInstance();
-        cal.set(cal.get(Calendar.YEAR),
-                cal.get(Calendar.MONTH),
-                cal.getActualMaximum(Calendar.DAY_OF_MONTH),
-                cal.getMaximum(Calendar.HOUR_OF_DAY),
-                cal.getMaximum(Calendar.MINUTE),
-                cal.getMaximum(Calendar.SECOND));
-        return cal.getTime();
+        return Fechas.getUltimoDiaDelMes();
     }
 
+    /** Ver {@link Fechas#getPrimerDiaSemana}. */
     public static Date getPrimerDiaSemana() {
-        Calendar cal = Calendar.getInstance();
-        cal.setFirstDayOfWeek(Calendar.MONDAY);
-        int dayOfWeek = cal.get(Calendar.DAY_OF_WEEK);
-        int daysToMonday = (dayOfWeek == Calendar.SUNDAY) ? -6 : Calendar.MONDAY - dayOfWeek;
-        cal.add(Calendar.DAY_OF_MONTH, daysToMonday);
-        cal.set(Calendar.HOUR_OF_DAY, 0);
-        cal.set(Calendar.MINUTE, 0);
-        cal.set(Calendar.SECOND, 0);
-        cal.set(Calendar.MILLISECOND, 0);
-        return cal.getTime();
+        return Fechas.getPrimerDiaSemana();
     }
 
+    /** Ver {@link Fechas#getUltimoDiaSemana}. */
     public static Date getUltimoDiaSemana() {
-        Calendar cal = Calendar.getInstance();
-        cal.setTime(getPrimerDiaSemana());
-        cal.add(Calendar.DAY_OF_MONTH, 6);
-        cal.set(Calendar.HOUR_OF_DAY, 23);
-        cal.set(Calendar.MINUTE, 59);
-        cal.set(Calendar.SECOND, 59);
-        cal.set(Calendar.MILLISECOND, 999);
-        return cal.getTime();
+        return Fechas.getUltimoDiaSemana();
     }
 
+    /** Ver {@link Fechas#getUltimoFechaDelMes}. */
     public static Date getUltimoFechaDelMes(java.util.Date dateToConvert) {
-        GregorianCalendar calendar = new GregorianCalendar();
-        calendar.setTime(dateToConvert);
-
-        // Establece el día al último día del mes
-        int ultimoDia = calendar.getActualMaximum(Calendar.DAY_OF_MONTH);
-        calendar.set(Calendar.DAY_OF_MONTH, ultimoDia);
-
-        // Convertir a java.sql.Date
-        return new java.sql.Date(calendar.getTimeInMillis());
+        return Fechas.getUltimoFechaDelMes(dateToConvert);
     }
 
+    /** Ver {@link Fechas#getFinMesDate}. */
     public static Date getFinMesDate(Date fecha) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(fecha);
-
-        Calendar cal = Calendar.getInstance();
-        cal.set(today.get(GregorianCalendar.YEAR),
-                today.get(GregorianCalendar.MONTH),
-                today.getActualMaximum(GregorianCalendar.DAY_OF_MONTH));
-        return cal.getTime();
+        return Fechas.getFinMesDate(fecha);
     }
 
+    /** Ver {@link Fechas#getInicioMesDate}. */
     public static Date getInicioMesDate(Date fecha) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(fecha);
-
-        Calendar cal = Calendar.getInstance();
-        cal.set(today.get(GregorianCalendar.YEAR),
-                today.get(GregorianCalendar.MONTH),
-                today.getActualMinimum(GregorianCalendar.DAY_OF_MONTH));
-        return cal.getTime();
+        return Fechas.getInicioMesDate(fecha);
     }
 
 
+    /** Ver {@link Fechas#getMesUltimoDia}. */
     public String getMesUltimoDia(Date dateToConvert) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateToConvert);
-
-        String fecha;
-        fecha = String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-        fecha += "/";
-        fecha += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fecha += "/";
-        fecha += String.format("%02d", today.getActualMaximum(java.util.GregorianCalendar.DAY_OF_MONTH));
-
-        return fecha;
+        return Fechas.getMesUltimoDia(dateToConvert);
     }
 
+    /** Ver {@link Fechas#getUltimoDiaDelMes}. */
     public int getUltimoDiaDelMes(Date dateToConvert) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateToConvert);
-
-        return today.getActualMaximum(java.util.GregorianCalendar.DAY_OF_MONTH);
+        return Fechas.getUltimoDiaDelMes(dateToConvert);
     }
 
+    /** Ver {@link Fechas#getPrimerDiaDelAnio}. */
     public static Date getPrimerDiaDelAnio() {
-        Calendar cal = Calendar.getInstance();
-        cal.set(cal.get(Calendar.YEAR),
-                Calendar.JANUARY,
-                cal.getActualMinimum(Calendar.DAY_OF_MONTH),
-                cal.getMinimum(Calendar.HOUR_OF_DAY),
-                cal.getMinimum(Calendar.MINUTE),
-                cal.getMinimum(Calendar.SECOND)
-        );
-        return cal.getTime();
+        return Fechas.getPrimerDiaDelAnio();
     }
 
     /**
@@ -794,317 +460,86 @@ public class Utileria {
         // Strings.replaceSubString(s, "\"", "")
     }
 
-    /**
-     * Retorna la fecha en formato dd/mm/yyyy.
-     *
-     * @param dateToConvert
-     * @return String dd/mm/yyyy .
-     *
-     *
-     */
+    /** Ver {@link Fechas#getFechaDDMMYYYY}. */
     public static String getFechaDDMMYYYY(Date dateToConvert) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateToConvert);
-
-        String fecha;
-        fecha = String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-        fecha += "/";
-        fecha += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fecha += "/";
-        fecha += String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-
-        return fecha;
+        return Fechas.getFechaDDMMYYYY(dateToConvert);
     }
 
-    /**
-     * Retorna la fecha y la hora del sistema en formato dd/mm/yyyy hh:mm
-     *
-     * @return la fecha y hora del sistema en formato dd/mm/yyyy hh:mm
-     */
+    /** Ver {@link Fechas#getFechaDDMMYYYY_HHMM}. */
     public static String getFechaDDMMYYYY_HHMM() {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(new java.util.Date());
-
-        String fechaHora = "";
-        fechaHora = String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-        fechaHora += "/";
-        fechaHora += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fechaHora += "/";
-        fechaHora += String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-        fechaHora += " ";
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.HOUR_OF_DAY));
-        fechaHora += ":";
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.MINUTE));
-
-        return fechaHora;
+        return Fechas.getFechaDDMMYYYY_HHMM();
     }
 
-    /**
-     * Retorna la fecha y la hora del sistema en formato dd/mm/yyyy hh:mm
-     *
-     * @param dateTime
-     * @return la fecha y hora del sistema en formato dd/mm/yyyy hh:mm
-     */
+    /** Ver {@link Fechas#getFechaDDMMYYYY_HHMM_2}. */
     public static String getFechaDDMMYYYY_HHMM_2(Date dateTime) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateTime);
-
-        String fechaHora = "";
-        fechaHora = String.format("%02d", today.get(java.util.GregorianCalendar.DAY_OF_MONTH));
-        fechaHora += "/";
-        fechaHora += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fechaHora += "/";
-        fechaHora += String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-        fechaHora += " ";
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.HOUR_OF_DAY));
-        fechaHora += ":";
-        fechaHora += String.format("%02d", today.get(java.util.GregorianCalendar.MINUTE));
-
-        return fechaHora;
+        return Fechas.getFechaDDMMYYYY_HHMM_2(dateTime);
     }
 
-    /**
-     * Retorna la fecha y la hora del sistema en formato dd/mm/yyyy hh:mm:ss
-     *
-     * @param dateTime
-     * @return la fecha y hora del sistema en formato dd/mm/yyyy hh:mm
-     */
+    /** Ver {@link Fechas#getFechaDDMMYYYY_HHMM_SS}. */
     public static String getFechaDDMMYYYY_HHMM_SS(Date dateTime) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateTime);
-
-        String fechaHora = "";
-        fechaHora += String.format("%04d", today.get(GregorianCalendar.YEAR));
-        fechaHora += "-";
-        fechaHora += String.format("%02d", (today.get(GregorianCalendar.MONTH) + 1));
-        fechaHora += "-";
-        fechaHora += String.format("%02d", today.get(GregorianCalendar.DAY_OF_MONTH));
-        fechaHora += "T";
-        fechaHora += String.format("%02d", today.get(GregorianCalendar.HOUR_OF_DAY));
-        fechaHora += ":";
-        fechaHora += String.format("%02d", today.get(GregorianCalendar.MINUTE));
-        fechaHora += ":";
-        fechaHora += String.format("%02d", today.get(GregorianCalendar.SECOND));
-//        fechaHora += today.toZonedDateTime().getOffset().toString();
-
-        return fechaHora;
+        return Fechas.getFechaDDMMYYYY_HHMM_SS(dateTime);
     }
 
-    /**
-     * Retorna la fecha en formato mm/yyyy
-     *
-     * @param dateTime fecha a ser convertida
-     * @return String la fecha en formato mm/yyyy
-     */
+    /** Ver {@link Fechas#getFechaMMYYYY}. */
     public static String getFechaMMYYYY(Date dateTime) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateTime);
-
-        String fecha = "";
-        fecha += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-        fecha += "/";
-        fecha += String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-
-        return fecha;
+        return Fechas.getFechaMMYYYY(dateTime);
     }
 
+    /** Ver {@link Fechas#getFechaYYYYMM}. */
     public static String getFechaYYYYMM(Date dateTime) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateTime);
-
-        String fecha = "";
-        fecha += String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-        fecha += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-
-        return fecha;
+        return Fechas.getFechaYYYYMM(dateTime);
     }
 
+    /** Ver {@link Fechas#getFechaYYYY}. */
     public static String getFechaYYYY(Date dateTime) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateTime);
-
-        String fecha = "";
-        fecha += String.format("%04d", today.get(java.util.GregorianCalendar.YEAR));
-
-        return fecha;
+        return Fechas.getFechaYYYY(dateTime);
     }
 
+    /** Ver {@link Fechas#getFechaMM}. */
     public static String getFechaMM(Date dateTime) {
-        java.util.GregorianCalendar today = new java.util.GregorianCalendar();
-        today.setTime(dateTime);
-
-        String fecha = "";
-        fecha += String.format("%02d", (today.get(java.util.GregorianCalendar.MONTH) + 1));
-
-        return fecha;
+        return Fechas.getFechaMM(dateTime);
     }
 
-    /**
-     *
-     * Retorna la fecha en forma DD/MM/YYY
-     *
-     * @param
-     * @return Date mañana
-     */
+    /** Ver {@link Fechas#getFormatoDDMMYYYY}. */
     public static String getFormatoDDMMYYYY(String dato) {
-
-        String fecha = "";
-        fecha += dato.substring(6, 8);
-        fecha += "/";
-        fecha += dato.substring(4, 6);
-        fecha += "/";
-        fecha += dato.substring(0, 4);
-
-        return fecha;
+        return Fechas.getFormatoDDMMYYYY(dato);
     }
 
-    /**
-     *
-     * Retorna la fecha del dia de Hoy
-     *
-     * @param
-     * @return Date Hoy
-     */
+    /** Ver {@link Fechas#getToday}. */
     public static Date getToday() {
-        Calendar cal = Calendar.getInstance();
-        cal.add(Calendar.DATE, 0);
-        Calendar.getInstance(Locale.getDefault());
-        return cal.getTime();
+        return Fechas.getToday();
     }
 
-    /**
-     *
-     * Retorna la fecha del dia de mañana
-     *
-     * @param
-     * @return Date mañana
-     */
+    /** Ver {@link Fechas#getTomorrow}. */
     public static Date getTomorrow() {
-        Calendar cal = Calendar.getInstance();
-        cal.add(Calendar.DATE, 1);
-        Calendar.getInstance(Locale.getDefault());
-        return cal.getTime();
+        return Fechas.getTomorrow();
     }
 
-    /**
-     *
-     * Retorna la fecha del dia de siguiente de una fecha dada
-     *
-     * @param
-     * @return Date mañana
-     */
+    /** Ver {@link Fechas#getTomorrow}. */
     public static Date getTomorrow(Date today) {
-        Calendar cal = Calendar.getInstance();
-        cal.setTime(today);
-        cal.add(Calendar.DAY_OF_MONTH, 1);
-        Calendar.getInstance(Locale.getDefault());
-        return cal.getTime();
+        return Fechas.getTomorrow(today);
     }
 
-    /**
-     *
-     * Retorna la fecha del dia anterior de una fecha dada
-     *
-     * @param
-     * @return Date mañana
-     */
+    /** Ver {@link Fechas#getYesterday}. */
     public static Date getYesterday(Date today) {
-        Calendar cal = Calendar.getInstance();
-        cal.setTime(today);
-        cal.add(Calendar.DAY_OF_MONTH, -1);
-        Calendar.getInstance(Locale.getDefault());
-        return cal.getTime();
+        return Fechas.getYesterday(today);
     }
 
-    /**
-     * Retorna verdadero si la fecha es mayor o igual a hoy
-     *
-     * @param date la fecha a ser comprobada
-     * @return boolean
-     */
+    /** Ver {@link Fechas#esMayorIgualHoy}. */
     public static boolean esMayorIgualHoy(Date date) {
-        Calendar laFecha = Calendar.getInstance();
-        laFecha.setTime(date);
-
-        Calendar hoy = Calendar.getInstance();
-
-        return (laFecha.after(hoy) || laFecha.equals(hoy));
+        return Fechas.esMayorIgualHoy(date);
     }
 
-    /**
-     * Agreaga un filtro de Texto a una columna de un Grid
-     *
-     * @param filterRow fila de Filto
-     * @param property  propiedad de la columna
-     * @param container container del grid
-     * @param size      largo del input del filtro
-     */
+    // ---------- Filtros de Grid: código nuevo debe usar FiltrosGrid directamente ----------
+
+    /** Ver {@link FiltrosGrid#addTextFilter}. */
     public static void addTextFilter(Grid.HeaderRow filterRow, String property, IndexedContainer container, int size) {
-
-        Grid.HeaderCell cell1 = filterRow.getCell(property);
-
-        TextField filterField1 = new TextField();
-
-        filterField1.addStyleName(ValoTheme.TEXTFIELD_TINY);
-
-        filterField1.setInputPrompt("Filtrar por " + property);
-        if (0 < size) {
-            filterField1.setColumns(size);
-        } else {
-            filterField1.setWidth("85%");
-        }
-        filterField1.addTextChangeListener(change -> {
-                    container.removeContainerFilters(property);
-                    // (Re)create the filter if necessary
-                    if (!change.getText().isEmpty()) {
-                        container.addContainerFilter(
-                                new SimpleStringFilter(property,
-                                        change.getText(), true, false));
-                    }
-                }
-        );
-        cell1.setComponent(filterField1);
+        FiltrosGrid.addTextFilter(filterRow, property, container, size);
     }
 
-    /**
-     * Agreaga un ComboBox de filtro a una columna de un Grid
-     *
-     * @param filterRow fila de Filto
-     * @param property  propiedad de la columna
-     * @param container container del grid
-     */
+    /** Ver {@link FiltrosGrid#addComboFilter}. */
     public static void addComboFilter(Grid.HeaderRow filterRow, String property, IndexedContainer container) {
-
-        Grid.HeaderCell cell = filterRow.getCell(property);
-
-        ComboBox comboFilter = new ComboBox();
-        comboFilter.setInputPrompt("Filtrar por " + property);
-        comboFilter.setNullSelectionAllowed(true);
-        comboFilter.setTextInputAllowed(false); // Opcional: evita que escriban valores libres
-        comboFilter.addStyleName(ValoTheme.COMBOBOX_TINY);
-        comboFilter.setWidth("100%");
-
-        // Agrega valores únicos de la columna al ComboBox
-        Set<Object> uniqueValues = new HashSet<>();
-        for (Object itemId : container.getItemIds()) {
-            Object value = container.getContainerProperty(itemId, property).getValue();
-            if (value != null && !uniqueValues.contains(value)) {
-                uniqueValues.add(value);
-                comboFilter.addItem(value);
-            }
-        }
-
-        // Listener para aplicar el filtro cuando el valor cambia
-        comboFilter.addValueChangeListener(event -> {
-            container.removeContainerFilters(property);
-            Object selected = comboFilter.getValue();
-            if (selected != null) {
-                container.addContainerFilter(new SimpleStringFilter(property, selected.toString(), true, false));
-            }
-        });
-
-        // Colocar el ComboBox en la cabecera
-        cell.setComponent(comboFilter);
+        FiltrosGrid.addComboFilter(filterRow, property, container);
     }
 
     public static String getUUID() {
@@ -1112,217 +547,27 @@ public class Utileria {
         return uuid.toString();
     }
 
-    /**
-     * Genera el siguiente {@code codigoPartida} de forma atómica para la tupla
-     * ({@code idEmpresa}, {@code fecha}, {@code tipo}).
-     *
-     * <p><b>Formato del código</b>:
-     * <pre>{idEmpresa}{YYYYMMDD}{tipo}{correlativo(3 dígitos)}</pre>
-     * Ejemplo: {@code 12 20250908 0 001} → {@code 1220250908001}
-     * </p>
-     *
-     * <p><b>Importante</b>:
-     * usa la <b>misma Connection</b> para el {@code UPDATE ... LAST_INSERT_ID(...)}
-     * y para el {@code SELECT LAST_INSERT_ID()} o el valor no será el esperado.</p>
-     *
-     * @param conn      Conexión JDBC abierta (no se cierra dentro del método).
-     * @param idEmpresa Identificador numérico de la empresa.
-     * @param fecha     Fecha tipo Date.
-     * @param tipo      Tipo numérico de 1 dígito (rango esperado: 0..9).
-     * @return Código generado con el formato indicado.
-     * @throws IllegalArgumentException si la fecha no tiene un formato válido o {@code tipo} no está en 0..9.
-     * @throws RuntimeException         si ocurre un error SQL o si el correlativo excede 999.
-     */
-    /**
-     * Devuelve el valor actual del correlativo para (empresa, fecha, tipo) SIN incrementarlo.
-     * Retorna 0 si no existe todavía la fila (nunca se ha usado hoy).
-     */
+    // ---------- Códigos de partida: código nuevo debe usar CodigoPartida directamente ----------
+
+    /** Ver {@link CodigoPartida#consultarCorrelativoActual}. */
     public static int consultarCorrelativoActual(Connection conn, String idEmpresa, Date fecha, int tipo) {
-        LocalDate ld = (fecha instanceof java.sql.Date)
-                ? ((java.sql.Date) fecha).toLocalDate()
-                : fecha.toInstant().atZone(ZONE_GT).toLocalDate();
-        String fecha8 = ld.format(FMT_BASICO);
-        String sql = "SELECT COALESCE(MAX(Valor),0) FROM folio_codigo_partida"
-                + " WHERE IdEmpresa=? AND Fecha=? AND Tipo=?";
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setString(1, idEmpresa);
-            ps.setString(2, fecha8);
-            ps.setInt(3, tipo);
-            try (ResultSet rs = ps.executeQuery()) {
-                return rs.next() ? rs.getInt(1) : 0;
-            }
-        } catch (SQLException e) {
-            return 0;
-        }
+        return CodigoPartida.consultarCorrelativoActual(conn, idEmpresa, fecha, tipo);
     }
 
-    /**
-     * Elimina el registro del correlativo para (empresa, fecha, tipo),
-     * de modo que el próximo {@link #nextCodigoPartida} empiece desde 001.
-     * Llamar SOLO desde herramientas administrativas o cuando se detecta overflow.
-     */
+    /** Ver {@link CodigoPartida#resetearCorrelativo}. */
     public static void resetearCorrelativo(Connection conn, String idEmpresa, Date fecha, int tipo)
             throws SQLException {
-        LocalDate ld = (fecha instanceof java.sql.Date)
-                ? ((java.sql.Date) fecha).toLocalDate()
-                : fecha.toInstant().atZone(ZONE_GT).toLocalDate();
-        String fecha8 = ld.format(FMT_BASICO);
-        try (PreparedStatement ps = conn.prepareStatement(
-                "DELETE FROM folio_codigo_partida WHERE IdEmpresa=? AND Fecha=? AND Tipo=?")) {
-            ps.setString(1, idEmpresa);
-            ps.setString(2, fecha8);
-            ps.setInt(3, tipo);
-            ps.executeUpdate();
-        }
+        CodigoPartida.resetearCorrelativo(conn, idEmpresa, fecha, tipo);
     }
 
+    /** Ver {@link CodigoPartida#nextCodigoPartida}. */
     public static String nextCodigoPartida(Connection conn, String idEmpresa, Date fecha, int tipo) {
-        if (fecha == null) throw new IllegalArgumentException("fecha null");
-        validarTipoUnDigito(tipo);
-
-        // Convertimos Date -> LocalDate -> "YYYYMMDD" (para el código y para la tabla CHAR(8))
-        LocalDate ld;
-
-        if (fecha instanceof java.sql.Date) {
-            ld = ((java.sql.Date) fecha).toLocalDate();
-        } else {
-            ld = fecha.toInstant()
-                    .atZone(ZONE_GT)
-                    .toLocalDate();
-        }
-
-        String fecha8 = ld.format(FMT_BASICO);
-
-        try (PreparedStatement ps = conn.prepareStatement(
-                "INSERT INTO folio_codigo_partida (IdEmpresa, Fecha, Tipo, Valor) " +
-                        "VALUES (?, ?, ?, LAST_INSERT_ID(1)) " +
-                        "ON DUPLICATE KEY UPDATE Valor = LAST_INSERT_ID(Valor + 1)");
-             PreparedStatement ps2 = conn.prepareStatement("SELECT LAST_INSERT_ID()")) {
-
-            ps.setString(1, idEmpresa);
-            ps.setString(2, fecha8);
-            ps.setInt(3, tipo);
-            ps.executeUpdate();
-
-            int corr;
-            try (ResultSet rs = ps2.executeQuery()) {
-                if (!rs.next()) throw new SQLException("LAST_INSERT_ID() vacío");
-                corr = rs.getInt(1);
-            }
-            if (corr > 999) {
-                throw new IllegalStateException("Correlativo excede 999 (empresa=" + idEmpresa +
-                        ", fecha=" + fecha8 + ", tipo=" + tipo + ", corr=" + corr + " )");
-            }
-
-            return idEmpresa + fecha8 + tipo + String.format("%03d", corr);
-
-        } catch (SQLException e) {
-            throw new RuntimeException("Error SQL generando codigoPartida", e);
-        }
+        return CodigoPartida.nextCodigoPartida(conn, idEmpresa, fecha, tipo);
     }
 
-    /**
-     * Reserva de forma atómica {@code cantidad} correlativos consecutivos para la tupla
-     * ({@code idEmpresa}, {@code fecha}, {@code tipo}) y devuelve el arreglo de
-     * {@code codigoPartida} ya formateados.
-     *
-     * <p>Útil cuando necesitas varios códigos seguidos (por ejemplo, Anticipo y Cuota).
-     * Internamente, hace un incremento en bloque ({@code Valor += cantidad}) y devuelve
-     * los códigos resultantes en orden ascendente.</p>
-     *
-     * <p><b>Formato del código</b>:
-     * <pre>{idEmpresa}{YYYYMMDD}{tipo}{correlativo(3 dígitos)}</pre>
-     * </p>
-     *
-     * <p><b>Notas</b>:
-     * <ul>
-     *   <li>Debe existir la tabla de folios indicada en la documentación de la clase.</li>
-     *   <li>Se requiere usar la <b>misma Connection</b> para el {@code UPDATE ... LAST_INSERT_ID(...)}
-     *       y el {@code SELECT LAST_INSERT_ID()}.</li>
-     *   <li>Si el último correlativo supera 999 se lanza excepción (el formato actual contempla 3 dígitos).</li>
-     * </ul>
-     * </p>
-     *
-     * @param conn      Conexión JDBC abierta (no se cierra dentro del método).
-     * @param idEmpresa Identificador numérico de la empresa.
-     * @param fecha     Fecha tipo Date.
-     * @param tipo      Tipo numérico de 1 dígito (rango esperado: 0..9).
-     * @param cantidad  Cantidad de códigos a reservar (mayor o igual que 1).
-     * @return Arreglo con {@code cantidad} códigos en orden ascendente.
-     * @throws IllegalArgumentException si la fecha/tipo no son válidos o {@code cantidad} &lt; 1.
-     * @throws RuntimeException         si ocurre un error SQL o si el correlativo excede 999.
-     *                                  dc
-     */
+    /** Ver {@link CodigoPartida#nextCodigosPartida}. */
     public static String[] nextCodigosPartida(Connection conn, String idEmpresa, Date fecha, int tipo, int cantidad) {
-        if (fecha == null) throw new IllegalArgumentException("fecha null");
-        if (cantidad <= 0) throw new IllegalArgumentException("cantidad debe ser > 0");
-        validarTipoUnDigito(tipo);
-
-        LocalDate ld;
-
-        if (fecha instanceof java.sql.Date) {
-            ld = ((java.sql.Date) fecha).toLocalDate();
-        } else {
-            ld = fecha.toInstant()
-                    .atZone(ZONE_GT)
-                    .toLocalDate();
-        }
-
-        String fecha8 = ld.format(FMT_BASICO);
-
-        try (PreparedStatement psEnsure = conn.prepareStatement(
-                "INSERT INTO folio_codigo_partida (IdEmpresa, Fecha, Tipo, Valor) " +
-                        "VALUES (?, ?, ?, 1) " +
-                        "ON DUPLICATE KEY UPDATE Valor = LAST_INSERT_ID(Valor + 1)");
-             PreparedStatement psBump = conn.prepareStatement(
-                     "UPDATE folio_codigo_partida SET Valor = LAST_INSERT_ID(Valor + ?) WHERE IdEmpresa=? AND Fecha=? AND Tipo=?");
-             PreparedStatement psGet = conn.prepareStatement("SELECT LAST_INSERT_ID()")) {
-
-            // Crea la fila si no existe
-            psEnsure.setString(1, idEmpresa);
-            psEnsure.setString(2, fecha8);          // <-- Si tu columna es DATE: usa psEnsure.setDate(2, java.sql.Date.valueOf(ld));
-            psEnsure.setInt(3, tipo);
-            psEnsure.executeUpdate();
-
-            // Incremento atómico por 'cantidad'
-            psBump.setInt(1, cantidad);
-            psBump.setString(2, idEmpresa);
-            psBump.setString(3, fecha8);            // <-- Si tu columna es DATE: usa psBump.setDate(3, java.sql.Date.valueOf(ld));
-            psBump.setInt(4, tipo);
-            psBump.executeUpdate();
-
-            int ultimo;
-            try (ResultSet rs = psGet.executeQuery()) {
-                rs.next();
-                ultimo = rs.getInt(1);
-            }
-
-            if (ultimo > 999) {
-                throw new IllegalStateException("Correlativo excede 999 (empresa=" + idEmpresa +
-                        ", fecha=" + fecha8 + ", tipo=" + tipo + ")");
-            }
-
-            String prefijo = idEmpresa + fecha8 + tipo;
-            String[] codigos = new String[cantidad];
-            for (int i = 0; i < cantidad; i++) {
-                int corr = ultimo - (cantidad - 1 - i);
-                codigos[i] = prefijo + String.format("%03d", corr);
-            }
-            return codigos;
-
-        } catch (SQLException e) {
-            throw new RuntimeException("Error SQL generando códigos", e);
-        }
-    }
-    // ---------- Helpers ----------
-
-    /**
-     * En tu formato actual 'tipo' es 1 dígito (0..9).
-     */
-    private static void validarTipoUnDigito(int tipo) {
-        if (tipo < 0 || tipo > 9) {
-            throw new IllegalArgumentException("Tipo debe ser un dígito 0..9. Valor=" + tipo);
-        }
+        return CodigoPartida.nextCodigosPartida(conn, idEmpresa, fecha, tipo, cantidad);
     }
 
     public static String getUUID_2() {
@@ -1330,23 +575,9 @@ public class Utileria {
         return uuid.toString();
     }
 
-    /*
-     * Función que obtiene los dias transcurridos entre dos fechas.
-     * Recibe : Date fechaAntes
-     * Return : int dias
-     */
+    /** Ver {@link Fechas#antiguedad}. */
     public static int antiguedad(java.util.Date fechaAntes) {
-        if(fechaAntes == null) {
-            return 0;
-        }
-
-        Date fechaHoy  = new Date();
-
-        long diffMs   = fechaHoy.getTime() - fechaAntes.getTime();
-        long diasTranscurridos = diffMs / (1000 * 60 * 60 * 24);
-
-       return Math.toIntExact(diasTranscurridos);
-
+        return Fechas.antiguedad(fechaAntes);
     }
 
 

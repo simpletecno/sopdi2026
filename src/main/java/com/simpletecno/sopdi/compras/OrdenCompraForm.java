@@ -1,5 +1,6 @@
 package com.simpletecno.sopdi.compras;
 
+import com.simpletecno.sopdi.MyDatabaseProvider;
 import com.simpletecno.sopdi.SopdiUI;
 import com.simpletecno.sopdi.operativo.EstimacionesWindow;
 import com.simpletecno.sopdi.operativo.IntegracionActual;
@@ -7,6 +8,7 @@ import com.simpletecno.sopdi.operativo.IntegracionItemCostos;
 import com.simpletecno.sopdi.utilerias.Utileria;
 import com.vaadin.data.Item;
 import com.vaadin.data.Property;
+import com.vaadin.data.fieldgroup.FieldGroup;
 import com.vaadin.data.util.IndexedContainer;
 import com.vaadin.data.util.filter.SimpleStringFilter;
 import com.vaadin.event.SelectionEvent;
@@ -33,7 +35,6 @@ import org.vaadin.ui.NumberField;
 import java.io.*;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import com.simpletecno.sopdi.MyDatabaseProvider;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -41,7 +42,9 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 //import org.vaadin.ui.NumberField;
@@ -98,7 +101,7 @@ public class OrdenCompraForm extends Window {
     public XSSFSheet sheet;
     private FileInputStream fileInputStream;
 
-    public IndexedContainer idccContainer = new IndexedContainer();
+    private final ContenedorDetalle idccContainer = new ContenedorDetalle();
     Grid idccGrid;
     Grid.FooterRow footerRow;
 
@@ -113,13 +116,14 @@ public class OrdenCompraForm extends Window {
     static final String TOTALSF_PROPERTY = "TSF";
     static final String VER_PLU_PROPERTY = "Ver PLUs";
 
-    //para otro grid, cuando sesa tipo de orden de compra 2 compra parcial
-    //por el momento no se mostrará, solamente el PDF debe salir esta informacion
+    // Detalle por área y cuenta que se muestra en la compra parcial y se usa en su PDF.
     static final String AREA_PROPERTY = "AREA";
     static final String CUENTA_PROPERTY = "CUENTA";
     static final String DESCRIPCION_CUENTA_PROPERTY = "Descripción cuenta";
     static final String CANTIDAD_PROPERTY = "CANTIDAD";
     static final String PRECIO_PROPERTY = "PRECIO";
+    static final String UNIDADES_PENDIENTES_PROPERTY = "Unidades pendientes";
+    static final String IMPORTE_PENDIENTE_PROPERTY = "Importe pendiente";
 
     static DecimalFormat numberFormat = new DecimalFormat("#,###,##0.00");
 
@@ -131,6 +135,9 @@ public class OrdenCompraForm extends Window {
     String codigoCc = "";
     String documento = "";
     Object selectedItem;
+    private boolean ordenCerrada;
+    private Window progresoCargaGrid;
+    private int intervaloSondeoAnterior;
 
     String empresaId = ((SopdiUI) UI.getCurrent()).sessionInformation.getStrAccountingCompanyId();
     String empresaNombre = ((SopdiUI) UI.getCurrent()).sessionInformation.getStrAccountingCompanyName();
@@ -181,11 +188,12 @@ public class OrdenCompraForm extends Window {
         if (!idOrdenCompra.trim().isEmpty()) {
             llenarDatos(idOrdenCompra);
             fillGrid("", "");
-            if(  tipoOrdenCompraCbx.getValue().equals("1") || tipoOrdenCompraCbx.getValue().equals("2") ) {
+            if (usaDetalleCostos()) {
                 singleUpload.setVisible(true);
-                selectGrid();
-            }
-            else {
+                if (esEstimacion()) {
+                    selectGrid();
+                }
+            } else {
                 singleUpload.setVisible(false);
                 selectGridCCOnly();
             }
@@ -225,52 +233,7 @@ public class OrdenCompraForm extends Window {
         tipoOrdenCompraCbx.setInputPrompt("<<Tipo orden de compra>>");
         tipoOrdenCompraCbx.setFilteringMode(FilteringMode.CONTAINS);
         tipoOrdenCompraCbx.addStyleName("combo-azul-bold");
-        tipoOrdenCompraCbx.addValueChangeListener((Property.ValueChangeListener) event -> {
-            if (tipoOrdenCompraCbx.getValue() != null) {
-                if(idccGrid != null) {
-                    idccGrid.getColumn(CUENTA_PROPERTY).setHidden(true);
-                    idccGrid.getColumn(CANTIDAD_PROPERTY).setHidden(true);
-                    idccGrid.getColumn(PRECIO_PROPERTY).setHidden(true);
-                    idccGrid.setEditorEnabled(false);
-                    idccGrid.getColumn(VER_PLU_PROPERTY).setHidden(true);
-                    idccGrid.getColumn(AREA_PROPERTY).setHidden(true);
-                    idccGrid.getColumn(DESCRIPCION_CUENTA_PROPERTY).setHidden(true);
-
-                    switch (String.valueOf(tipoOrdenCompraCbx.getValue())) {
-                        case "1": //estimacion
-                            idccGrid.setSelectionMode(Grid.SelectionMode.MULTI);
-                            break;
-                        case "2": //compra parcial
-                            idccGrid.setSelectionMode(Grid.SelectionMode.MULTI);
-                            idccGrid.getColumn(CUENTA_PROPERTY).setHidden(false);
-                            idccGrid.getColumn(CANTIDAD_PROPERTY).setHidden(false);
-                            idccGrid.getColumn(PRECIO_PROPERTY).setHidden(false);
-                            idccGrid.getColumn(DESCRIPCION_CUENTA_PROPERTY).setHidden(false);
-                            idccGrid.getColumn(AREA_PROPERTY).setHidden(false);
-                            idccGrid.getColumn(VER_PLU_PROPERTY).setHidden(false);
-                            idccGrid.setEditorEnabled(true);
-                            idccGrid.getColumn(CANTIDAD_PROPERTY).setEditable(true);
-                            break;
-                        case "3": //compras constructura
-                            Notification.show("No disponible en esta versión.", Notification.Type.WARNING_MESSAGE);
-                            return;
-                        case "4": //eventual
-                        case "5": //recurrente
-                            idccGrid.setSelectionMode(Grid.SelectionMode.MULTI);
-                            break;
-                    }
-                    //                fillGrid();
-                }
-                if(singleUpload != null) {
-                    if((tipoOrdenCompraCbx.getValue().equals("1"))) {// ESTIMACION
-                        singleUpload.setVisible(true);
-                    }
-                    else {
-                        singleUpload.setVisible(false);
-                    }
-                }
-            }
-        });
+        tipoOrdenCompraCbx.addValueChangeListener(event -> actualizarComponentesPorTipo());
         llenarComboTipoOrdenCompra();
 
         proveedorCbx = new ComboBox();
@@ -294,6 +257,8 @@ public class OrdenCompraForm extends Window {
                     buscarAnticiposProveedor();
                     nombreChequeTxt.setValue(proveedorCbx.getItemCaption(proveedorCbx.getValue()));
                     singleUpload.setEnabled(true);
+                } else if (idOrdenCompra.trim().isEmpty() && esCompraParcial()) {
+                    fillGrid("", "");
                 }
                 recalcularMontos();
             }
@@ -371,6 +336,11 @@ public class OrdenCompraForm extends Window {
         monedaCbx.addItem("DOLARES");
         monedaCbx.select("QUETZALES");
         monedaCbx.setWidth("100%");
+        monedaCbx.addValueChangeListener(event -> {
+            if (idOrdenCompra.trim().isEmpty() && esCompraParcial() && proveedorCbx.getValue() != null) {
+                fillGrid("", "");
+            }
+        });
 
         montoTxt = new NumberField();
         montoTxt.setInputPrompt("<<Monto>>");
@@ -543,6 +513,8 @@ public class OrdenCompraForm extends Window {
         idccContainer.addContainerProperty(CANTIDAD_PROPERTY, String.class, "0");
         idccContainer.addContainerProperty(PRECIO_PROPERTY, String.class, "0");
         idccContainer.addContainerProperty(TOTAL_PROPERTY, String.class, "0");
+        idccContainer.addContainerProperty(UNIDADES_PENDIENTES_PROPERTY, String.class, "");
+        idccContainer.addContainerProperty(IMPORTE_PENDIENTE_PROPERTY, String.class, "");
         idccContainer.addContainerProperty(TOTALSF_PROPERTY, String.class, "0");
         idccContainer.addContainerProperty(VER_PLU_PROPERTY, String.class, "Ver PLUs");
 
@@ -565,9 +537,14 @@ public class OrdenCompraForm extends Window {
         idccGrid.getColumn(CANTIDAD_PROPERTY).setExpandRatio(1).setHidden(true).setHidable(true);
         idccGrid.getColumn(PRECIO_PROPERTY).setExpandRatio(1).setHidden(true).setHidable(true);
         idccGrid.getColumn(VER_PLU_PROPERTY).setExpandRatio(1).setHidden(true).setHidable(true);
+        idccGrid.getColumn(UNIDADES_PENDIENTES_PROPERTY).setMinimumWidth(150).setHidden(true);
+        idccGrid.getColumn(IMPORTE_PENDIENTE_PROPERTY).setMinimumWidth(145).setHidden(true);
+        configurarEditorCompraParcial();
 
         idccGrid.setCellStyleGenerator((Grid.CellReference cellReference) -> {
-            if (TOTAL_PROPERTY.equals(cellReference.getPropertyId())) {
+            if (TOTAL_PROPERTY.equals(cellReference.getPropertyId())
+                    || IMPORTE_PENDIENTE_PROPERTY.equals(cellReference.getPropertyId())
+                    || UNIDADES_PENDIENTES_PROPERTY.equals(cellReference.getPropertyId())) {
                 return "rightalign";
             } else {
                 return null;
@@ -600,6 +577,10 @@ public class OrdenCompraForm extends Window {
         }));
 
         idccGrid.addSelectionListener((SelectionEvent.SelectionListener) event -> {
+            if (esCompraParcial()) {
+                actualizarMontoCompraParcial();
+                return;
+            }
             // iterar por todos los items, verificar si están seleccionados y sumar totales
 //            anticipoTxt.setReadOnly(!anticipoTxt.isReadOnly());
             montoTxt.setReadOnly(!montoTxt.isReadOnly());
@@ -615,7 +596,7 @@ public class OrdenCompraForm extends Window {
                                             (montoTxt.getDoubleValueDoNotThrow() + Double.parseDouble(String.valueOf(idccContainer.getContainerProperty(gridItem, TOTALSF_PROPERTY).getValue()))))));
                 }
             }//end for
-            if (tipoOrdenCompraCbx.getValue().equals("1") || tipoOrdenCompraCbx.getValue().equals("2")) {
+            if (usaDetalleCostos()) {
                 montoTxt.setReadOnly(!montoTxt.isReadOnly());
                 if(porcentajeAnticipo > 0) {
                     anticipoTxt.setValue(Double.parseDouble(new DecimalFormat("#######.##").format((montoTxt.getDoubleValueDoNotThrow() * (porcentajeAnticipo / 100)))));
@@ -774,11 +755,12 @@ public class OrdenCompraForm extends Window {
                 rsRecords2 = stQuery2.executeQuery(queryString);
 
                 if (rsRecords2.next()) { //  encontrado
-                    if(rsRecords2.getString("orden_compra.IdTipoOrdenCompra").equals("1") || rsRecords2.getString("orden_compra.IdTipoOrdenCompra").equals("2")) {
+                    String tipoGuardado = rsRecords2.getString("orden_compra.IdTipoOrdenCompra");
+                    if (TipoOrdenCompra.usaDetalleCostos(tipoGuardado)) {
                         OrdenCompraEstimacionPDF pdfOrdenCompra =
                                 new OrdenCompraEstimacionPDF(
                                         rsRecords2.getString("orden_compra.Id"),
-                                        rsRecords2.getString("orden_compra.IdTipoOrdenCompra"),
+                                        tipoGuardado,
                                         rsRecords2.getString("tipo_orden_compra.Descripcion"),
                                         rsRecords2.getString("proveedor_empresa.IdProveedor") + " " + rsRecords2.getString("proveedor_empresa.Nombre"),
                                         rsRecords2.getDouble("orden_compra.Anticipo")
@@ -789,7 +771,7 @@ public class OrdenCompraForm extends Window {
                         OrdenCompraPDF pdfOrdenCompra =
                                 new OrdenCompraPDF(
                                         rsRecords2.getString("Id"),
-                                        rsRecords2.getString("IdTipoOrdenCompra"),
+                                        tipoGuardado,
                                         rsRecords2.getString("tipo_orden_compra.Descripcion"),
                                         rsRecords2.getString("proveedor_empresa.IdProveedor") + " " + rsRecords2.getString("proveedor_empresa.Nombre"),
                                         rsRecords2.getDouble("orden_compra.Anticipo")
@@ -858,9 +840,7 @@ public class OrdenCompraForm extends Window {
         buttonsLayout.setComponentAlignment(guardarBtn, Alignment.BOTTOM_CENTER);
         buttonsLayout.setComponentAlignment(delBtn, Alignment.BOTTOM_RIGHT);
 
-        if((!tipoOrdenCompraCbx.getValue().equals("1"))) {// ESTIMACION
-            singleUpload.setVisible(false);
-        }
+        singleUpload.setVisible(esEstimacion());
 
         rightLayout.addComponent(idccGrid);
         rightLayout.setComponentAlignment(idccGrid, Alignment.TOP_CENTER);
@@ -868,6 +848,130 @@ public class OrdenCompraForm extends Window {
 
         contentLayout.addComponent(buttonsLayout);
         contentLayout.setComponentAlignment(buttonsLayout, Alignment.BOTTOM_CENTER);
+        addCloseListener(event -> cerrarProgresoCargaGrid());
+    }
+
+    private boolean esEstimacion() {
+        return TipoOrdenCompra.ESTIMACION.coincide(tipoOrdenCompraCbx.getValue());
+    }
+
+    private boolean esCompraParcial() {
+        return TipoOrdenCompra.COMPRA_PARCIAL.coincide(tipoOrdenCompraCbx.getValue());
+    }
+
+    private boolean usaDetalleCostos() {
+        return TipoOrdenCompra.usaDetalleCostos(tipoOrdenCompraCbx.getValue());
+    }
+
+    private void actualizarComponentesPorTipo() {
+        Object idTipo = tipoOrdenCompraCbx.getValue();
+        if (idTipo == null) {
+            return;
+        }
+
+        if (idccGrid != null) {
+            boolean eraCompraParcial = !idccGrid.getColumn(IMPORTE_PENDIENTE_PROPERTY).isHidden();
+            boolean compraParcial = esCompraParcial();
+            idccGrid.cancelEditor();
+            for (String propiedad : new String[]{CUENTA_PROPERTY, DESCRIPCION_CUENTA_PROPERTY, AREA_PROPERTY,
+                    CANTIDAD_PROPERTY, PRECIO_PROPERTY, UNIDADES_PENDIENTES_PROPERTY, IMPORTE_PENDIENTE_PROPERTY,
+                    VER_PLU_PROPERTY}) {
+                idccGrid.getColumn(propiedad).setHidden(!compraParcial);
+            }
+            idccGrid.setEditorEnabled(compraParcial);
+
+            if (TipoOrdenCompra.CONSTRUCTORA.coincide(idTipo)) {
+                Notification.show("No disponible en esta versión.", Notification.Type.WARNING_MESSAGE);
+                return;
+            }
+            if (usaDetalleCostos() || TipoOrdenCompra.EVENTUAL.coincide(idTipo)
+                    || TipoOrdenCompra.RECURRENTE.coincide(idTipo)) {
+                idccGrid.setSelectionMode(Grid.SelectionMode.MULTI);
+            }
+            if (idOrdenCompra.trim().isEmpty() && proveedorCbx.getValue() != null
+                    && (eraCompraParcial || compraParcial)) {
+                fillGrid("", "");
+            }
+        }
+        if (singleUpload != null) {
+            singleUpload.setVisible(esEstimacion());
+        }
+    }
+
+    /** Habilita cantidad y precio. El importe de la orden se deriva de ambos valores. */
+    private void configurarEditorCompraParcial() {
+        for (Grid.Column column : idccGrid.getColumns()) {
+            column.setEditable(CANTIDAD_PROPERTY.equals(column.getPropertyId())
+                    || PRECIO_PROPERTY.equals(column.getPropertyId()));
+        }
+        idccGrid.getEditorFieldGroup().addCommitHandler(new FieldGroup.CommitHandler() {
+            private boolean cifrasModificadas;
+
+            @Override
+            public void preCommit(FieldGroup.CommitEvent event) throws FieldGroup.CommitException {
+                FieldGroup editor = event.getFieldBinder();
+                Item item = editor.getItemDataSource();
+                try {
+                    BigDecimal cantidad = decimalDetalle(editor.getField(CANTIDAD_PROPERTY).getValue());
+                    BigDecimal precio = decimalDetalle(editor.getField(PRECIO_PROPERTY).getValue());
+                    if (cantidad == null || precio == null) {
+                        throw new NumberFormatException();
+                    }
+                    // Si los valores son los mismos, se conserva el total que se guardó en la orden.
+                    cifrasModificadas = !mismoDecimal(cantidad, item, CANTIDAD_PROPERTY)
+                            || !mismoDecimal(precio, item, PRECIO_PROPERTY);
+                } catch (NumberFormatException ex) {
+                    throw new FieldGroup.CommitException("Ingrese una cantidad y un precio válidos.");
+                }
+            }
+
+            @Override
+            public void postCommit(FieldGroup.CommitEvent event) {
+                if (cifrasModificadas) {
+                    Item item = event.getFieldBinder().getItemDataSource();
+                    BigDecimal cantidad = decimalDetalle(item.getItemProperty(CANTIDAD_PROPERTY).getValue());
+                    BigDecimal precio = decimalDetalle(item.getItemProperty(PRECIO_PROPERTY).getValue());
+                    BigDecimal total = cantidad.multiply(precio).setScale(2, RoundingMode.HALF_UP);
+                    item.getItemProperty(TOTAL_PROPERTY).setValue(total.toPlainString());
+                    item.getItemProperty(TOTALSF_PROPERTY).setValue(total.toPlainString());
+                    actualizarMontoCompraParcial();
+                }
+            }
+        });
+    }
+
+    private static BigDecimal decimalDetalle(Object valor) {
+        return valor == null || valor.toString().trim().isEmpty()
+                ? null : new BigDecimal(valor.toString().trim().replace(",", ""));
+    }
+
+    private static boolean mismoDecimal(BigDecimal valor, Item item, String propiedad) {
+        BigDecimal anterior = decimalDetalle(item.getItemProperty(propiedad).getValue());
+        return anterior != null && anterior.compareTo(valor) == 0;
+    }
+
+    /** Suma el importe de esta orden usando todos los renglones seleccionados. */
+    private void actualizarMontoCompraParcial() {
+        BigDecimal total = BigDecimal.ZERO;
+        for (Object itemId : idccGrid.getSelectedRows()) {
+            Item item = idccContainer.getRenglonSinFiltro(itemId);
+            BigDecimal valor = decimalDetalle(item.getItemProperty(TOTALSF_PROPERTY).getValue());
+            if (valor != null) {
+                total = total.add(valor);
+            }
+        }
+        total = total.setScale(2, RoundingMode.HALF_UP);
+        montoTxt.setReadOnly(false);
+        montoTxt.setValue(total.doubleValue());
+        montoTxt.setReadOnly(true);
+        footerRow.getCell(TOTAL_PROPERTY).setText(numberFormat.format(total));
+    }
+
+    private static final class ContenedorDetalle extends IndexedContainer {
+        // Un renglón seleccionado debe seguir disponible para el total y el guardado aunque el filtro lo oculte.
+        Item getRenglonSinFiltro(Object itemId) {
+            return getUnfilteredItem(itemId);
+        }
     }
 
     private void recalcularMontos() {
@@ -986,11 +1090,11 @@ public class OrdenCompraForm extends Window {
 
             if (rsRecords.next()) { //  encontrado
                 do {
-                    tipoOrdenCompraCbx.addItem(rsRecords.getString("Id"));
-                    tipoOrdenCompraCbx.setItemCaption(rsRecords.getString("Id"), rsRecords.getString("Descripcion"));
-                    if(rsRecords.getString("Id").equals("4")) {
-                        tipoOrdenCompraCbx.setValue(rsRecords.getString("Id"));
-                        tipoOrdenCompraCbx.select(rsRecords.getString("Id"));
+                    String idTipo = rsRecords.getString("Id");
+                    tipoOrdenCompraCbx.addItem(idTipo);
+                    tipoOrdenCompraCbx.setItemCaption(idTipo, rsRecords.getString("Descripcion"));
+                    if (TipoOrdenCompra.EVENTUAL.coincide(idTipo)) {
+                        tipoOrdenCompraCbx.setValue(idTipo);
                     }
                 } while (rsRecords.next());
             }
@@ -1101,124 +1205,109 @@ public class OrdenCompraForm extends Window {
             return;
         }
 
+        cerrarProgresoCargaGrid();
+        idccGrid.deselectAll();
         idccContainer.removeAllItems();
 
         Logger.getLogger(this.getClass().getName()).log(Level.INFO, "tipoOrdenCompraCbx.getValue()=" + tipoOrdenCompraCbx.getValue());
 
-        if((tipoOrdenCompraCbx.getValue().equals("1")) || (tipoOrdenCompraCbx.getValue().equals("2"))) {// ESTIMACION O COMPRA PARCIAL
+        guardarBtn.setEnabled(!ordenCerrada && !esCompraParcial());
+        if (esCompraParcial()) {
+            actualizarMontoCompraParcial();
+            if (proveedorCbx.getValue() != null && monedaCbx.getValue() != null) {
+                cargarCompraParcial();
+            }
+        } else if (esEstimacion()) {
             buscarDIC(idccList, idexLis);
-        } else buscarCC();
+        } else {
+            buscarCC();
+        }
+    }
 
+    private void cargarCompraParcial() {
+        // Leer los campos de Vaadin antes de iniciar la consulta en segundo plano.
+        String proveedor = proveedorCbx.getValue().toString();
+        String moneda = monedaCbx.getValue().toString();
+        String orden = idOrdenCompra.trim();
+        cargarGridEnSegundoPlano(connection -> OrdenCompraParcial.cargar(connection, empresaId, proveedor, moneda, orden),
+                renglones -> mostrarCompraParcial(renglones, moneda));
+    }
+
+    /** Carga los importes de cada renglón y restaura la selección de los detalles guardados. */
+    private void mostrarCompraParcial(List<OrdenCompraParcial.Renglon> renglones, String moneda) {
+        List<Object> guardados = new ArrayList<>();
+        String simbolo = "QUETZALES".equals(moneda) ? "Q" : "US$";
+        for (OrdenCompraParcial.Renglon renglon : renglones) {
+            Object itemId = idccContainer.addItem();
+            Item item = idccContainer.getItem(itemId);
+            item.getItemProperty(ID_PROPERTY).setValue(renglon.idDetalle);
+            item.getItemProperty(PROJECT_PROPERTY).setValue(renglon.proyecto);
+            item.getItemProperty(IDCC_PROPERTY).setValue(renglon.centro);
+            item.getItemProperty(IDEX_PROPERTY).setValue(renglon.idex);
+            item.getItemProperty(CUENTA_PROPERTY).setValue(renglon.cuenta);
+            item.getItemProperty(AREA_PROPERTY).setValue(renglon.area);
+            item.getItemProperty(DESCRIPCION_PROPERTY).setValue(renglon.descripcionTarea);
+            item.getItemProperty(DESCRIPCION_CUENTA_PROPERTY).setValue(renglon.descripcion);
+            item.getItemProperty(CANTIDAD_PROPERTY).setValue(textoDecimal(renglon.cantidad));
+            item.getItemProperty(PRECIO_PROPERTY).setValue(textoDecimal(renglon.precio));
+            item.getItemProperty(TOTAL_PROPERTY).setValue(textoDecimal(renglon.total));
+            item.getItemProperty(TOTALSF_PROPERTY).setValue(textoDecimal(renglon.total));
+            // DCA carece de área. La consulta asigna el saldo del rubro a un solo renglón.
+            if (renglon.muestraSaldo) {
+                item.getItemProperty(UNIDADES_PENDIENTES_PROPERTY).setValue(renglon.unidadesPendientes == null
+                        ? "No disponible" : textoDecimal(renglon.unidadesPendientes));
+                item.getItemProperty(IMPORTE_PENDIENTE_PROPERTY).setValue(renglon.importePendiente == null
+                        ? "No disponible" : simbolo + numberFormat.format(renglon.importePendiente));
+            }
+            if (renglon.idDetalle != null) {
+                guardados.add(itemId);
+            }
+        }
+        if (!guardados.isEmpty()) {
+            ((Grid.MultiSelectionModel) idccGrid.getSelectionModel()).select(guardados);
+            idccGrid.scrollTo(guardados.get(0));
+        }
+        guardarBtn.setEnabled(!ordenCerrada);
+    }
+
+    private static String textoDecimal(BigDecimal valor) {
+        return valor == null ? "" : valor.stripTrailingZeros().toPlainString();
     }
 
     private void buscarDIC(String idccList, String idexList) {
-
-        // --- 1. Construir query en hilo principal (requiere valores de UI y conexión actual) ---
-        final String finalQuery;
-        if (tipoOrdenCompraCbx.getValue().equals("1")
-                || tipoOrdenCompraCbx.getValue().equals("3")
-                || tipoOrdenCompraCbx.getValue().equals("4")
-                || tipoOrdenCompraCbx.getValue().equals("5")) {
-/* comentado el 18/11/2025 JA para detalle por IDEX, cuenta, area, cantidad, precio no agrupado
-            queryString = "Select DITEMC.IdCC, DITEMC.Idex, PROJT.Descripcion IdexDescripcion, SUM(DITEMC.Total) TotalTotal ";
-            ...
- */
-            String q = "SELECT DITEMC.IdCC, DITEMC.Idex, PROJT.Descripcion IdexDescripcion, DITEMC.NoCuenta, DITEMC.IdArea,";
-            q += " DITEMC.Descripcion DescripcionCuenta, SUM(DITEMC.Cantidad) TotalCantidad, (SUM(DITEMC.Total) / SUM(DITEMC.Cantidad)) TotalPrecio, ";
-            q += "  ( (SUM(DITEMC.Total) / SUM(DITEMC.Cantidad)) * SUM(DITEMC.Cantidad) ) TotalTotal,";
-            q += " PROJ.Numero";
-            q += " FROM  DetalleItemsCostos DITEMC";
-            q += " INNER JOIN project PROJ On PROJ.Numero = DITEMC.IdProject And PROJ.Estatus = 'ACTIVO'";
-            q += " INNER JOIN project_tarea PROJT On PROJT.IdProject = PROJ.Id And PROJT.Idex = DITEMC.Idex";
-            q += " LEFT JOIN proveedor_empresa Prov On Prov.IdProveedor = DITEMC.IdProveedor";
-            q += " WHERE DITEMC.IdEmpresa = " + empresaId;
-            if (idccList.trim().isEmpty()) {
-                q += " AND DITEMC.IDCC IN " + buscarCentrosCostoDIC();
-            } else {
-                q += " AND DITEMC.IDCC IN " + idccList;
-                q += " AND DITEMC.IDEX IN " + idexList;
-            }
-            q += " AND DITEMC.IdProveedor = " + proveedorCbx.getValue();
-            q += " AND DITEMC.Tipo In ('INTINI','DOCA')";
-            q += " And DITEMC.Moneda = '" + monedaCbx.getValue() + "'";
-            q += " AND Prov.IdEmpresa = " + empresaId;
-            q += " GROUP BY DITEMC.IdCC, DITEMC.Idex, PROJT.Descripcion, DITEMC.NoCuenta, DITEMC.IdArea, DITEMC.Descripcion";
-            finalQuery = q;
-        } else { // 2=orden de compra parcial
-            String q = "SELECT DITEMC.IdCC, DITEMC.Idex, PROJT.Descripcion IdexDescripcion, DITEMC.NoCuenta, DITEMC.IdArea,";
-            q += " DITEMC.Descripcion DescripcionCuenta, SUM(DITEMC.Cantidad) TotalCantidad, (SUM(DITEMC.Total) / SUM(DITEMC.Cantidad)) TotalPrecio,";
-            q += " ( (SUM(DITEMC.Total) / SUM(DITEMC.Cantidad)) * SUM(DITEMC.Cantidad) )  TotalTotal,";
-            q += " PROJ.Numero";
-            q += " FROM  DetalleItemsCostos DITEMC";
-            q += " INNER JOIN project PROJ On PROJ.Numero = DITEMC.IdProject And PROJ.Estatus = 'ACTIVO'";
-            q += " INNER JOIN project_tarea PROJT On PROJT.IdProject = PROJ.Id And PROJT.Idex = DITEMC.Idex";
-            q += " LEFT JOIN proveedor_empresa Prov On Prov.IdProveedor = DITEMC.IdProveedor";
-            q += " WHERE DITEMC.IdEmpresa = " + empresaId;
+        // La estimación conserva el detalle agrupado por IDEX, cuenta, área y descripción.
+        String q = "SELECT DITEMC.IdCC, DITEMC.Idex, PROJT.Descripcion IdexDescripcion, DITEMC.NoCuenta, DITEMC.IdArea,";
+        q += " DITEMC.Descripcion DescripcionCuenta, SUM(DITEMC.Cantidad) TotalCantidad, (SUM(DITEMC.Total) / SUM(DITEMC.Cantidad)) TotalPrecio, ";
+        q += "  ( (SUM(DITEMC.Total) / SUM(DITEMC.Cantidad)) * SUM(DITEMC.Cantidad) ) TotalTotal,";
+        q += " PROJ.Numero";
+        q += " FROM  DetalleItemsCostos DITEMC";
+        q += " INNER JOIN project PROJ On PROJ.Numero = DITEMC.IdProject And PROJ.Estatus = 'ACTIVO'";
+        q += " INNER JOIN project_tarea PROJT On PROJT.IdProject = PROJ.Id And PROJT.Idex = DITEMC.Idex";
+        q += " LEFT JOIN proveedor_empresa Prov On Prov.IdProveedor = DITEMC.IdProveedor";
+        q += " WHERE DITEMC.IdEmpresa = " + empresaId;
+        if (idccList.trim().isEmpty()) {
             q += " AND DITEMC.IDCC IN " + buscarCentrosCostoDIC();
-            q += " AND DITEMC.IdProveedor = " + proveedorCbx.getValue();
-            q += " AND DITEMC.Tipo IN ('INTINI','DOCA')";
-            q += " AND DITEMC.Moneda = '" + monedaCbx.getValue() + "'";
-            q += " AND Prov.IdEmpresa = " + empresaId;
-            q += " GROUP BY DITEMC.IdCC, DITEMC.Idex, PROJT.Descripcion, DITEMC.NoCuenta, DITEMC.IdArea, DITEMC.Descripcion";
-            finalQuery = q;
+        } else {
+            q += " AND DITEMC.IDCC IN " + idccList;
+            q += " AND DITEMC.IDEX IN " + idexList;
         }
+        q += " AND DITEMC.IdProveedor = " + proveedorCbx.getValue();
+        q += " AND DITEMC.Tipo In ('INTINI','DOCA')";
+        q += " And DITEMC.Moneda = '" + monedaCbx.getValue() + "'";
+        q += " AND Prov.IdEmpresa = " + empresaId;
+        q += " GROUP BY DITEMC.IdCC, DITEMC.Idex, PROJT.Descripcion, DITEMC.NoCuenta, DITEMC.IdArea, DITEMC.Descripcion";
+        final String finalQuery = q;
 
         Logger.getLogger(this.getClass().getName()).log(Level.INFO,
                 "TipoOrdenCompra=" + tipoOrdenCompraCbx.getValue() + " buscarDIC()Query = " + finalQuery);
 
-        // --- 2. Capturar valores de UI antes de salir del hilo de Vaadin ---
         final String bgEmpresaId  = empresaId;
         final String bgProveedorId = String.valueOf(proveedorCbx.getValue());
         final String bgMoneda      = String.valueOf(monedaCbx.getValue());
 
-        // --- 3. Ventana modal con ProgressBar indeterminado ---
-        final UI ui = UI.getCurrent();
-
-        final Window progressWindow = new Window("Buscando datos");
-        progressWindow.setModal(true);
-        progressWindow.setResizable(false);
-        progressWindow.setClosable(false);
-        progressWindow.setWidth("320px");
-        progressWindow.center();
-
-        VerticalLayout wContent = new VerticalLayout();
-        wContent.setMargin(true);
-        wContent.setSpacing(true);
-        wContent.setDefaultComponentAlignment(Alignment.MIDDLE_CENTER);
-        wContent.setWidth("100%");
-
-        Label wLabel = new Label("Por favor espere...");
-        wLabel.addStyleName(ValoTheme.LABEL_BOLD);
-
-        ProgressBar wBar = new ProgressBar();
-        wBar.setIndeterminate(true);
-        wBar.setWidth("100%");
-
-        wContent.addComponents(wLabel, wBar);
-        progressWindow.setContent(wContent);
-
-        ui.addWindow(progressWindow);
-        // Polling cada 500ms: permite que UI.access() del hilo de fondo actualice la UI
-        ui.setPollInterval(500);
-
-        // --- 4. Hilo de fondo: ejecuta query pesado con conexión independiente ---
-        new Thread(() -> {
-
-            // Acumular filas antes de tocar la UI
-            final List<String[]> rows = new ArrayList<>();
-
-            MyDatabaseProvider bgProvider = new MyDatabaseProvider();
-            Connection bgConn = bgProvider.getNewConnection();
-
-            if (bgConn == null) {
-                ui.access(() -> {
-                    Notification.show("Error de conexión a base de datos.", Notification.Type.ERROR_MESSAGE);
-                    ui.removeWindow(progressWindow);
-                    ui.setPollInterval(-1);
-                });
-                return;
-            }
-
+        cargarGridEnSegundoPlano(bgConn -> {
+            List<String[]> rows = new ArrayList<>();
+            DecimalFormat formato = (DecimalFormat) numberFormat.clone();
             try (Statement bgStmt = bgConn.createStatement();
                  ResultSet bgRs = bgStmt.executeQuery(finalQuery)) {
 
@@ -1243,46 +1332,99 @@ public class OrdenCompraForm extends Window {
                             bgRs.getString("Numero"),
                             bgRs.getString("IdArea"),
                             bgRs.getString("TotalCantidad"),
-                            numberFormat.format(bgRs.getDouble("TotalPrecio")),
-                            numberFormat.format(bgRs.getDouble("TotalTotal")),
+                            formato.format(bgRs.getDouble("TotalPrecio")),
+                            formato.format(bgRs.getDouble("TotalTotal")),
                             bgRs.getString("TotalTotal")
                     });
                 }
-
-            } catch (Exception ex) {
-                Logger.getLogger(OrdenCompraForm.class.getName()).log(Level.SEVERE, null, ex);
-                ui.access(() -> {
-                    Notification.show("Error al intentar leer detalle de integración.", Notification.Type.ERROR_MESSAGE);
-                    ui.removeWindow(progressWindow);
-                });
-                bgProvider.closeConnection();
-                return;
             }
+            return rows;
+        }, rows -> {
+            for (String[] r : rows) {
+                Object itemId = idccContainer.addItem();
+                idccContainer.getContainerProperty(itemId, IDCC_PROPERTY).setValue(r[0]);
+                idccContainer.getContainerProperty(itemId, IDEX_PROPERTY).setValue(r[1]);
+                idccContainer.getContainerProperty(itemId, DESCRIPCION_PROPERTY).setValue(r[2]);
+                idccContainer.getContainerProperty(itemId, CUENTA_PROPERTY).setValue(r[3]);
+                idccContainer.getContainerProperty(itemId, DESCRIPCION_CUENTA_PROPERTY).setValue(r[4]);
+                idccContainer.getContainerProperty(itemId, PROJECT_PROPERTY).setValue(r[5]);
+                idccContainer.getContainerProperty(itemId, AREA_PROPERTY).setValue(r[6]);
+                idccContainer.getContainerProperty(itemId, CANTIDAD_PROPERTY).setValue(r[7]);
+                idccContainer.getContainerProperty(itemId, PRECIO_PROPERTY).setValue(r[8]);
+                idccContainer.getContainerProperty(itemId, TOTAL_PROPERTY).setValue(r[9]);
+                idccContainer.getContainerProperty(itemId, TOTALSF_PROPERTY).setValue(r[10]);
+            }
+        });
+    }
 
-            bgProvider.closeConnection();
+    @FunctionalInterface
+    private interface ConsultaGrid<T> {
+        T ejecutar(Connection connection) throws SQLException;
+    }
 
-            // --- 5. Actualizar UI en el hilo de Vaadin ---
-            ui.access(() -> {
-                idccContainer.removeAllContainerFilters();
-                for (String[] r : rows) {
-                    Object itemId = idccContainer.addItem();
-                    idccContainer.getContainerProperty(itemId, IDCC_PROPERTY).setValue(r[0]);
-                    idccContainer.getContainerProperty(itemId, IDEX_PROPERTY).setValue(r[1]);
-                    idccContainer.getContainerProperty(itemId, DESCRIPCION_PROPERTY).setValue(r[2]);
-                    idccContainer.getContainerProperty(itemId, CUENTA_PROPERTY).setValue(r[3]);
-                    idccContainer.getContainerProperty(itemId, DESCRIPCION_CUENTA_PROPERTY).setValue(r[4]);
-                    idccContainer.getContainerProperty(itemId, PROJECT_PROPERTY).setValue(r[5]);
-                    idccContainer.getContainerProperty(itemId, AREA_PROPERTY).setValue(r[6]);
-                    idccContainer.getContainerProperty(itemId, CANTIDAD_PROPERTY).setValue(r[7]);
-                    idccContainer.getContainerProperty(itemId, PRECIO_PROPERTY).setValue(r[8]);
-                    idccContainer.getContainerProperty(itemId, TOTAL_PROPERTY).setValue(r[9]);
-                    idccContainer.getContainerProperty(itemId, TOTALSF_PROPERTY).setValue(r[10]);
+    /** Ejecuta la consulta con una conexión propia y entrega el resultado al hilo de Vaadin. */
+    private <T> void cargarGridEnSegundoPlano(ConsultaGrid<T> consulta, Consumer<T> mostrar) {
+        Window progreso = new Window("Buscando datos");
+        progreso.setModal(true);
+        progreso.setResizable(false);
+        progreso.setClosable(false);
+        progreso.setWidth("320px");
+        progreso.center();
+
+        VerticalLayout contenido = new VerticalLayout();
+        contenido.setMargin(true);
+        contenido.setSpacing(true);
+        contenido.setDefaultComponentAlignment(Alignment.MIDDLE_CENTER);
+        contenido.setWidth("100%");
+        Label mensaje = new Label("Por favor espere...");
+        mensaje.addStyleName(ValoTheme.LABEL_BOLD);
+        ProgressBar barra = new ProgressBar();
+        barra.setIndeterminate(true);
+        barra.setWidth("100%");
+        contenido.addComponents(mensaje, barra);
+        progreso.setContent(contenido);
+
+        progresoCargaGrid = progreso;
+        intervaloSondeoAnterior = mainUI.getPollInterval();
+        mainUI.addWindow(progreso);
+        // El sondeo permite que el navegador reciba la actualización encolada por UI.access().
+        mainUI.setPollInterval(500);
+
+        new Thread(() -> {
+            try (Connection connection = new MyDatabaseProvider().getNewConnection()) {
+                if (connection == null) {
+                    throw new SQLException("No se pudo conectar a la base de datos.");
                 }
-                ui.removeWindow(progressWindow);
-                ui.setPollInterval(-1);
-            });
+                T resultado = consulta.ejecutar(connection);
+                mainUI.access(() -> {
+                    // La ventana identifica la carga vigente si el usuario inició otra consulta o cerró el formulario.
+                    if (progresoCargaGrid == progreso) {
+                        try {
+                            idccContainer.removeAllContainerFilters();
+                            mostrar.accept(resultado);
+                        } finally {
+                            cerrarProgresoCargaGrid();
+                        }
+                    }
+                });
+            } catch (Exception ex) {
+                Logger.getLogger(OrdenCompraForm.class.getName()).log(Level.SEVERE, "Error al cargar el detalle", ex);
+                mainUI.access(() -> {
+                    if (progresoCargaGrid == progreso) {
+                        cerrarProgresoCargaGrid();
+                        Notification.show("Error al intentar leer detalle de integración.", Notification.Type.ERROR_MESSAGE);
+                    }
+                });
+            }
+        }, "orden-compra-detalle-bg").start();
+    }
 
-        }, "buscarDIC-bg").start();
+    private void cerrarProgresoCargaGrid() {
+        if (progresoCargaGrid != null) {
+            mainUI.removeWindow(progresoCargaGrid);
+            mainUI.setPollInterval(intervaloSondeoAnterior);
+            progresoCargaGrid = null;
+        }
     }
 
     private double getSaldoDocaBg(Connection conn, String idex, String cc, String cuenta,
@@ -1620,8 +1762,33 @@ public class OrdenCompraForm extends Window {
         boolean ordenGuardada = false;
 
         try {
+            String idTipo = (String) tipoOrdenCompraCbx.getValue();
+            if (idTipo == null) {
+                Notification.show("POR FAVOR SELECCIONE UN TIPO DE ORDEN DE COMPRA.", Notification.Type.WARNING_MESSAGE);
+                tipoOrdenCompraCbx.focus();
+                return;
+            }
 
-            if (Integer.parseInt(tipoOrdenCompraCbx.getValue().toString()) < 3 && idccContainer.size() == 0) {
+            boolean compraParcial = esCompraParcial();
+            boolean detallePorCostos = usaDetalleCostos();
+            if (compraParcial && idccGrid.isEditorActive()) {
+                Notification.show("Confirme la edición del renglón antes de guardar la orden.", Notification.Type.WARNING_MESSAGE);
+                return;
+            }
+
+            Collection<?> renglonesSeleccionados = idccGrid.getSelectedRows();
+            if (compraParcial) {
+                for (Object itemId : renglonesSeleccionados) {
+                    Item item = idccContainer.getRenglonSinFiltro(itemId);
+                    if (item.getItemProperty(ID_PROPERTY).getValue() == null
+                            && decimalDetalle(item.getItemProperty(CANTIDAD_PROPERTY).getValue()).signum() == 0) {
+                        Notification.show("Ingrese la cantidad de los renglones nuevos seleccionados.", Notification.Type.WARNING_MESSAGE);
+                        return;
+                    }
+                }
+            }
+
+            if (detallePorCostos && (compraParcial ? renglonesSeleccionados.isEmpty() : idccContainer.size() == 0)) {
                 Notification.show("DEBE AGREGAR PRODUCTOS A LA ORDEN DE COMPRA", Notification.Type.WARNING_MESSAGE);
                 return;
             }
@@ -1640,7 +1807,7 @@ public class OrdenCompraForm extends Window {
                 monedaCbx.focus();
                 return;
             }
-            if (Integer.parseInt((String) tipoOrdenCompraCbx.getValue()) > 2 && cuentaContableCbx.getValue() == null) {
+            if (!detallePorCostos && cuentaContableCbx.getValue() == null) {
                 Notification.show("POR FAVOR SELECCIONE UNA CUENTA CONTABLE.", Notification.Type.WARNING_MESSAGE);
                 cuentaContableCbx.focus();
                 return;
@@ -1722,7 +1889,7 @@ public class OrdenCompraForm extends Window {
                 queryString += " Anticipo, IdNomenclatura, Nombrecheque, CotizacionReferencia, Razon, ";
                 queryString += " CreadoFechaYHora, CreadoUsuario)";
                 queryString += " VALUES ";
-                queryString += "(" + tipoOrdenCompraCbx.getValue();
+                queryString += "(" + idTipo;
                 queryString += ",'NOC" + empresaId + "_" + proveedorCbx.getValue() + String.format("%04d", siguienteOrdenCompra ) + "'";
                 queryString += "," + siguienteOrdenCompra;
                 queryString += "," + ((SopdiUI) mainUI).sessionInformation.getStrAccountingCompanyId();
@@ -1787,25 +1954,26 @@ public class OrdenCompraForm extends Window {
                     + " Cantidad, Precio, Total, CreadoFechaYHora, CreadoUsuario)"
                     + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)";
             try (PreparedStatement detalleStatement = connection.prepareStatement(insertarDetalle)) {
-                for (Object itemId : idccContainer.getItemIds()) {
+                for (Object itemId : compraParcial ? renglonesSeleccionados : idccContainer.getItemIds()) {
                     if (!idccGrid.isSelected(itemId)) {
                         continue;
                     }
-                    Item item = idccContainer.getItem(itemId);
-                    String descripcion = String.valueOf(item.getItemProperty(DESCRIPCION_CUENTA_PROPERTY).getValue());
-                    if (descripcion.isEmpty()) {
-                        descripcion = String.valueOf(item.getItemProperty(DESCRIPCION_PROPERTY).getValue());
+                    Item item = idccContainer.getRenglonSinFiltro(itemId);
+                    String descripcion = (String) item.getItemProperty(DESCRIPCION_CUENTA_PROPERTY).getValue();
+                    if ((descripcion == null || descripcion.isEmpty())
+                            && (!compraParcial || item.getItemProperty(ID_PROPERTY).getValue() == null)) {
+                        descripcion = (String) item.getItemProperty(DESCRIPCION_PROPERTY).getValue();
                     }
                     detalleStatement.setString(1, idOrdenCompra);
-                    detalleStatement.setString(2, String.valueOf(item.getItemProperty(IDCC_PROPERTY).getValue()));
-                    detalleStatement.setString(3, String.valueOf(item.getItemProperty(IDEX_PROPERTY).getValue()));
-                    detalleStatement.setString(4, String.valueOf(item.getItemProperty(CUENTA_PROPERTY).getValue()));
+                    detalleStatement.setString(2, (String) item.getItemProperty(IDCC_PROPERTY).getValue());
+                    detalleStatement.setString(3, (String) item.getItemProperty(IDEX_PROPERTY).getValue());
+                    detalleStatement.setString(4, (String) item.getItemProperty(CUENTA_PROPERTY).getValue());
                     detalleStatement.setString(5, descripcion);
-                    detalleStatement.setString(6, String.valueOf(item.getItemProperty(PROJECT_PROPERTY).getValue()));
-                    detalleStatement.setString(7, String.valueOf(item.getItemProperty(AREA_PROPERTY).getValue()));
-                    detalleStatement.setBigDecimal(8, new BigDecimal(String.valueOf(item.getItemProperty(CANTIDAD_PROPERTY).getValue()).replace(",", "")));
-                    detalleStatement.setBigDecimal(9, new BigDecimal(String.valueOf(item.getItemProperty(PRECIO_PROPERTY).getValue()).replace(",", "")));
-                    detalleStatement.setBigDecimal(10, new BigDecimal(String.valueOf(item.getItemProperty(TOTAL_PROPERTY).getValue()).replace(",", "")));
+                    detalleStatement.setString(6, (String) item.getItemProperty(PROJECT_PROPERTY).getValue());
+                    detalleStatement.setString(7, (String) item.getItemProperty(AREA_PROPERTY).getValue());
+                    detalleStatement.setBigDecimal(8, decimalDetalle(item.getItemProperty(CANTIDAD_PROPERTY).getValue()));
+                    detalleStatement.setBigDecimal(9, decimalDetalle(item.getItemProperty(PRECIO_PROPERTY).getValue()));
+                    detalleStatement.setBigDecimal(10, decimalDetalle(item.getItemProperty(TOTAL_PROPERTY).getValue()));
                     detalleStatement.setString(11, ((SopdiUI) mainUI).sessionInformation.getStrUserId());
                     detalleStatement.addBatch();
                 }
@@ -1825,12 +1993,12 @@ public class OrdenCompraForm extends Window {
 
             ((OrdenCompraView) (mainUI.getNavigator().getCurrentView())).llenarTablaOrdenCompra();
 
-            if(tipoOrdenCompraCbx.getValue().equals("1") || tipoOrdenCompraCbx.getValue().equals("2")) {
+            if (detallePorCostos) {
                 OrdenCompraEstimacionPDF pdfOrdenCompra =
                         new OrdenCompraEstimacionPDF(
                                 idOrdenCompra,
-                                String.valueOf(tipoOrdenCompraCbx.getValue()),
-                                tipoOrdenCompraCbx.getItemCaption(tipoOrdenCompraCbx.getValue()),
+                                idTipo,
+                                tipoOrdenCompraCbx.getItemCaption(idTipo),
                                 (proveedorCbx.getValue() + " " + proveedorCbx.getItemCaption(proveedorCbx.getValue())),
                                 anticipoTxt.getDoubleValueDoNotThrow()
                         );
@@ -1840,8 +2008,8 @@ public class OrdenCompraForm extends Window {
                 OrdenCompraPDF pdfOrdenCompra =
                         new OrdenCompraPDF(
                                 idOrdenCompra,
-                                String.valueOf(tipoOrdenCompraCbx.getValue()),
-                                tipoOrdenCompraCbx.getItemCaption(tipoOrdenCompraCbx.getValue()),
+                                idTipo,
+                                tipoOrdenCompraCbx.getItemCaption(idTipo),
                                 (proveedorCbx.getValue() + " " + proveedorCbx.getItemCaption(proveedorCbx.getValue())),
                                 anticipoTxt.getDoubleValueDoNotThrow()
                         );
@@ -1895,8 +2063,6 @@ public class OrdenCompraForm extends Window {
 
             if (rsRecords2.next()) { //  encontrado
                 tipoOrdenCompraCbx.setValue(rsRecords2.getString("IdTipoOrdenCompra"));
-                tipoOrdenCompraCbx.select(rsRecords2.getString("IdTipoOrdenCompra"));
-                tipoOrdenCompraCbx.setValue(rsRecords2.getString("IdTipoOrdenCompra"));
                 proveedorCbx.select(rsRecords2.getString("IdProveedor"));
                 proveedorCbx.setValue(rsRecords2.getString("IdProveedor"));
                 responsableTxt.setValue(rsRecords2.getString("Responsable"));
@@ -1915,7 +2081,8 @@ public class OrdenCompraForm extends Window {
                 cuentaContableCbx.select(rsRecords2.getString("IdNomenclatura"));
                 monedaCbx.select(rsRecords2.getString("Moneda"));
                 razonTxt.setValue(rsRecords2.getString("Razon"));
-                if(rsRecords2.getString("Estado").equals("CERRADA")) {
+                ordenCerrada = "CERRADA".equals(rsRecords2.getString("Estado"));
+                if (ordenCerrada) {
                     guardarBtn.setEnabled(false);
                 }
                 codigoCc = rsRecords2.getString("CodigoCCAnticipo");
