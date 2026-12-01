@@ -168,7 +168,15 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
     public JSONObject preparar(Connection conexion, JSONObject solicitud) throws Exception {
         long id = solicitud.getLong("idEmpresa");
         JSONObject datosEmpresa = consultarRegistroUnico(conexion, "SELECT * FROM contabilidad_empresa WHERE IdEmpresa=?", id);
-        for (String nombreCampo : Arrays.asList("InfileUsuarioApi", "InfileLlaveApi", "InfileUsuarioFirma", "InfileLlaveFirma", "Nit", "Empresa")) {
+        // Modo de certificación (api_fel_prueba). Queda congelado en el snapshot.
+        FelPrueba.Configuracion prueba = FelPrueba.leer(conexion, id);
+        List<String> obligatorios = new ArrayList<>(Arrays.asList("Nit", "Empresa"));
+        if (prueba.modo == FelPrueba.Modo.REAL) {
+            obligatorios.addAll(0, Arrays.asList("InfileUsuarioApi", "InfileLlaveApi", "InfileUsuarioFirma", "InfileLlaveFirma"));
+        } else if (prueba.modo == FelPrueba.Modo.PRUEBA) {
+            prueba.exigirCompleta();
+        }
+        for (String nombreCampo : obligatorios) {
             if (texto(datosEmpresa, nombreCampo).isBlank()) {
                 throw new IllegalArgumentException("Configuración FEL incompleta: " + nombreCampo);
             }
@@ -184,7 +192,11 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
         for (String propiedad : Arrays.asList("usuarioApi", "llaveApi", "usuarioFirma", "llaveFirma")) {
             datosEmisor.remove(propiedad);
         }
-        JSONObject datosFiscales = new JSONObject().put("idEmpresa", id).put("emisor", datosEmisor).put("cliente", cliente)
+        if (prueba.modo == FelPrueba.Modo.PRUEBA) {
+            // Las credenciales de prueba están registradas con su propio NIT emisor.
+            datosEmisor.put("nit", prueba.nit);
+        }
+        JSONObject datosFiscales = new JSONObject().put("idEmpresa", id).put("modoFel", prueba.modo.name()).put("emisor", datosEmisor).put("cliente", cliente)
                 .put("tipoFel", tipo).put("tipoContable", "RDON".equals(tipo) ? "RECIBO CONTABLE VENTA" : "FACTURA VENTA")
                 .put("cuentaClientes", texto(cuentas, "Clientes")).put("cuentaIva", texto(cuentas, "IvaPorPagar"))
                 .put("fecha", solicitud.getString("fecha")).put("monto", solicitud.getBigDecimal("monto"))
@@ -279,24 +291,48 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
     }
 
     public CertificacionResultado certificar(JSONObject datosFiscales, String codigo) throws Exception {
+        String modo = datosFiscales.optString("modoFel", "REAL");
+        if ("SIMULADO".equals(modo)) {
+            // Sin ninguna comunicación con INFILE.
+            return FelPrueba.certificadoSimulado(codigo);
+        }
         Emisor emisor = JSON.readValue(datosFiscales.getJSONObject("emisor").toString(), Emisor.class);
         // Las credenciales quedan fuera del registro de la operación.
-        JSONObject configuracionActual;
-        try (Connection conexion = DbHelper.getConnection()) {
-            configuracionActual = consultarRegistroUnico(conexion,
-                    "SELECT InfileUsuarioApi,InfileLlaveApi,InfileUsuarioFirma,InfileLlaveFirma"
-                            + " FROM contabilidad_empresa"
-                            + " WHERE IdEmpresa=?", datosFiscales.getLong("idEmpresa"));
-        }
-        for (String nombreCampo : Arrays.asList("InfileUsuarioApi", "InfileLlaveApi", "InfileUsuarioFirma", "InfileLlaveFirma")) {
-            if (texto(configuracionActual, nombreCampo).isBlank()) {
+        if ("PRUEBA".equals(modo)) {
+            FelPrueba.Configuracion prueba;
+            try (Connection conexion = DbHelper.getConnection()) {
+                prueba = FelPrueba.leer(conexion, datosFiscales.getLong("idEmpresa"));
+            }
+            if (prueba.modo != FelPrueba.Modo.PRUEBA) {
                 return new CertificacionResultado(CertificacionResultado.Tipo.LOCAL, null);
             }
+            try {
+                prueba.exigirCompleta();
+            } catch (IllegalArgumentException incompleta) {
+                return new CertificacionResultado(CertificacionResultado.Tipo.LOCAL, null);
+            }
+            emisor.setUsuarioApi(prueba.usuarioApi);
+            emisor.setLlaveApi(prueba.llaveApi);
+            emisor.setUsuarioFirma(prueba.usuarioFirma);
+            emisor.setLlaveFirma(prueba.llaveFirma);
+        } else {
+            JSONObject configuracionActual;
+            try (Connection conexion = DbHelper.getConnection()) {
+                configuracionActual = consultarRegistroUnico(conexion,
+                        "SELECT InfileUsuarioApi,InfileLlaveApi,InfileUsuarioFirma,InfileLlaveFirma"
+                                + " FROM contabilidad_empresa"
+                                + " WHERE IdEmpresa=?", datosFiscales.getLong("idEmpresa"));
+            }
+            for (String nombreCampo : Arrays.asList("InfileUsuarioApi", "InfileLlaveApi", "InfileUsuarioFirma", "InfileLlaveFirma")) {
+                if (texto(configuracionActual, nombreCampo).isBlank()) {
+                    return new CertificacionResultado(CertificacionResultado.Tipo.LOCAL, null);
+                }
+            }
+            emisor.setUsuarioApi(texto(configuracionActual, "InfileUsuarioApi"));
+            emisor.setLlaveApi(texto(configuracionActual, "InfileLlaveApi"));
+            emisor.setUsuarioFirma(texto(configuracionActual, "InfileUsuarioFirma"));
+            emisor.setLlaveFirma(texto(configuracionActual, "InfileLlaveFirma"));
         }
-        emisor.setUsuarioApi(texto(configuracionActual, "InfileUsuarioApi"));
-        emisor.setLlaveApi(texto(configuracionActual, "InfileLlaveApi"));
-        emisor.setUsuarioFirma(texto(configuracionActual, "InfileUsuarioFirma"));
-        emisor.setLlaveFirma(texto(configuracionActual, "InfileLlaveFirma"));
         List<Producto> productos = new ArrayList<>();
         JSONArray lineas = datosFiscales.getJSONArray("lineas");
         for (int i = 0; i < lineas.length(); i++) {
@@ -451,6 +487,17 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
             }
             sentencia.executeUpdate();
         }
+    }
+
+    @Override
+    public String pdf(PagoFacturaStore.Operacion operacion, String uuid) {
+        JSONObject datosFiscales = operacion.snapshot;
+        if (datosFiscales != null && "SIMULADO".equals(datosFiscales.optString("modoFel"))) {
+            // No se descarga de INFILE: se genera un PDF marcado como simulado.
+            return FelPrueba.pdfSimulado(operacion.codigo, uuid,
+                    datosFiscales.getJSONObject("cliente").optString("nombre", ""), datosFiscales.optBigDecimal("monto", null));
+        }
+        return pdf(uuid);
     }
 
     public String pdf(String uuid) {

@@ -29,6 +29,11 @@ public final class PagoFacturaService {
         default String pdf(String uuid) {
             return null;
         }
+
+        /** Permite decidir el PDF según la operación (por ejemplo, modo SIMULADO). */
+        default String pdf(Operacion operacion, String uuid) {
+            return pdf(uuid);
+        }
     }
 
     public interface Candado extends AutoCloseable {
@@ -286,7 +291,7 @@ public final class PagoFacturaService {
     private Respuesta respuesta(Operacion operacion, int http) {
         Map<String, Object> datosRespuesta = operacion.publico();
         if (http == 200 && "COMPLETADA".equals(operacion.estado)) {
-            String pdf = backend.pdf((String) datosRespuesta.get("uuid"));
+            String pdf = backend.pdf(operacion, (String) datosRespuesta.get("uuid"));
             if (pdf != null) {
                 datosRespuesta.put("pdfBase64", pdf);
             }

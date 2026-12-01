@@ -1,0 +1,14 @@
+-- Plantilla. Copiar FUERA del repositorio, llenar con los datos de prueba y
+-- ejecutar solo en la base local. NO subir a git con valores reales.
+--
+-- Modo SIMULADO: no se comunica con INFILE; las credenciales pueden quedar NULL.
+-- Modo PRUEBA:   certifica contra INFILE con estos datos (exige los cinco campos).
+INSERT INTO api_fel_prueba (IdEmpresa, Modo, Nit, UsuarioApi, LlaveApi, UsuarioFirma, LlaveFirma)
+VALUES (<ID_EMPRESA_1>, 'SIMULADO', '<NIT>', '<USUARIO_API>', '<LLAVE_API>', '<USUARIO_FIRMA>', '<LLAVE_FIRMA>')
+ON DUPLICATE KEY UPDATE Modo=VALUES(Modo), Nit=VALUES(Nit), UsuarioApi=VALUES(UsuarioApi),
+  LlaveApi=VALUES(LlaveApi), UsuarioFirma=VALUES(UsuarioFirma), LlaveFirma=VALUES(LlaveFirma);
+
+-- Repetir el INSERT para <ID_EMPRESA_2>.
+
+-- Volver a REAL:
+-- DELETE FROM api_fel_prueba WHERE IdEmpresa = <ID>;

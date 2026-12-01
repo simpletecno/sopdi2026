@@ -68,7 +68,8 @@ public final class PagoFacturaStore {
             registros.put("estado", estado);
             registros.put("codigoPartida", codigo);
             registros.put("codigo", "COMPLETADA".equals(estado) ? 1 : 0);
-            registros.put("mensaje", mensaje);
+            String modo = snapshot == null ? "REAL" : snapshot.optString("modoFel", "REAL");
+            registros.put("mensaje", "PRUEBA".equals(modo) || "SIMULADO".equals(modo) ? "[" + modo + "] " + mensaje : mensaje);
             if (transaction != null) {
                 registros.put("idTransaction", transaction);
             }
