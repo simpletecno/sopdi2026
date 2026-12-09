@@ -2,6 +2,7 @@ package com.simpletecno.sopdi.ventas;
 
 import com.simpletecno.sopdi.utilerias.MyEmailMessanger;
 import com.simpletecno.sopdi.SopdiUI;
+import com.simpletecno.sopdi.utilerias.Transaccion;
 import com.simpletecno.sopdi.utilerias.Utileria;
 import com.simpletecno.sopdi.utilerias.ValidarTokenForm;
 import com.simpletecno.sopdi.extras.custom.ToggleSwitch;
@@ -840,10 +841,28 @@ public class NotaCreditoVentaInfileForm extends Window {
                         return;
                     }
                 }
-                insertarPartidas();
+                // La contabilidad va en una sola transacción; los avisos, el correo y el cierre van después.
+                try {
+                    Transaccion.ejecutar(((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection(), c -> {
+                        insertarPartidas();
+                        return null;
+                    });
+                } catch (Exception ex) {
+                    Logger.getLogger(this.getClass().getName()).log(Level.SEVERE,
+                            "Error al contabilizar la nota de crédito de venta" + (usoFel ? " (UUID " + infileClient.getUUID() + ", registro FEL " + idRegistroFel + ")" : ""), ex);
+                    enviarAlertaError(ex);
+                    if (usoFel) {
+                        // El DTE ya está certificado: no se deja la ventana lista para enviarlo otra vez.
+                        Notification.show("Documento certificado y registrado (UUID " + infileClient.getUUID()
+                                + "), pero la contabilidad falló; avise.", Notification.Type.ERROR_MESSAGE);
+                        refrescarYCerrar();
+                    } else {
+                        Notification.show("HA OCURRIDO UN ERROR DE BASE DE DATOS : " + ex.getMessage(), Notification.Type.ERROR_MESSAGE);
+                    }
+                    return;
+                }
 
                 if (usoFel) {
-                    // Hasta que insertarPartidas informe su resultado, se marca al volver de el.
                     try {
                         CertificadoFelRepositorio.marcarContabilizado(
                                 ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection(), idRegistroFel);
@@ -854,9 +873,39 @@ public class NotaCreditoVentaInfileForm extends Window {
                                 + infileClient.getUUID() + "); avise.", Notification.Type.WARNING_MESSAGE);
                     }
                 }
+
+                Logger.getLogger(this.getClass().getName()).log(Level.INFO, "NOTA DE CREDITO VENTA GENERADA EXITOSAMENTE.");
+
+                Notification notif = new Notification("NOTA DE CREDITO VENTA GENERADA EXITOSAMENTE.", Notification.Type.HUMANIZED_MESSAGE);
+                notif.setDelayMsec(1500);
+                notif.setPosition(Position.MIDDLE_CENTER);
+                notif.setIcon(FontAwesome.CHECK);
+                notif.show(Page.getCurrent());
+
+                refrescarYCerrar();
             } finally {
                 grabarBtn.setEnabled(true);
             }
+        }
+    }
+
+    private void refrescarYCerrar() {
+        try {
+            ((FacturaVentaView) (mainUI.getNavigator().getCurrentView())).llenarTablaFacturaVenta();
+        } catch (Exception ex) {
+            Logger.getLogger(this.getClass().getName()).log(Level.WARNING, "No se pudo refrescar la lista de facturas de venta", ex);
+        }
+        close();
+    }
+
+    private void enviarAlertaError(Exception ex1) {
+        try {
+            String[] emailsTo = {"alerta@simpletecno.com"};
+            MyEmailMessanger eMail = new MyEmailMessanger();
+
+            eMail.postMail(emailsTo, "Error en SOPDI", "Error en base de datos :  " + this.getClass().getName() + " -->" + ex1.getMessage());
+        } catch (MessagingException ex2) {
+            Logger.getLogger(SopdiUI.class.getName()).log(Level.SEVERE, null, ex2);
         }
     }
 
@@ -1078,7 +1127,8 @@ public class NotaCreditoVentaInfileForm extends Window {
         return true;
     }
 
-    private void insertarPartidas() {
+    /** Se ejecuta dentro de Transaccion.ejecutar: cualquier error sube para que se revierta todo. Sin avisos ni UI aquí. */
+    private void insertarPartidas() throws Exception {
 
         queryString = " INSERT INTO proveedor_cuentacorriente (IdEmpresa,IdProveedor, Fecha,";
         queryString += " TipoDocumento, SerieDocumento,NumeroDocumento, MonedaDocumento, ";
@@ -1100,13 +1150,8 @@ public class NotaCreditoVentaInfileForm extends Window {
         queryString += ", " + ((SopdiUI) mainUI).sessionInformation.getStrUserId();
         queryString += ")";
 
-        try {
-            stQuery = ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection().createStatement();
-            stQuery.executeUpdate(queryString);
-        } catch (Exception ex1) {
-            System.out.println("Error al insertar proveedor cuentaCorriente : " + ex1.getMessage());
-            ex1.printStackTrace();
-        }
+        stQuery = ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection().createStatement();
+        stQuery.executeUpdate(queryString);
 
         queryString = " INSERT INTO contabilidad_partida (IdEmpresa, CodigoPartida, CodigoCC,";
         queryString += " TipoDocumento, Fecha, IdOrdenCompra, IdProveedor, NITProveedor, NombreProveedor,";
@@ -1192,37 +1237,14 @@ public class NotaCreditoVentaInfileForm extends Window {
 
         queryString = queryString.substring(0, queryString.length() - 1);
 
-        try {
-            stQuery2 = ((SopdiUI) mainUI).databaseProvider.getCurrentConnection().createStatement();
-            stQuery2.executeUpdate(queryString);
-        } catch (Exception ex1) {
-            Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "HA OCURRIDO UN ERROR DE BASE DE DATOS : " + ex1.getMessage());
-            ex1.printStackTrace();
-            Notification notif = new Notification("HA OCURRIDO UN ERROR DE BASE DE DATOS : " + ex1.getMessage(),
-                    Notification.Type.HUMANIZED_MESSAGE);
-            notif.setDelayMsec(1500);
-            notif.setPosition(Position.MIDDLE_CENTER);
-            notif.setIcon(FontAwesome.WARNING);
-            notif.show(Page.getCurrent());
-        }
+        stQuery2 = ((SopdiUI) mainUI).databaseProvider.getCurrentConnection().createStatement();
+        stQuery2.executeUpdate(queryString);
 
     Logger.getLogger(this.getClass().getName()).log(Level.INFO, queryString);
 
     if (!variableTemp.isEmpty()) {
         cambiarEstatusToken(codigoPartidaNC);
     }
-
-    Logger.getLogger(this.getClass().getName()).log(Level.INFO, "NOTA DE CREDITO VENTA GENERADA EXITOSAMENTE.");
-
-    Notification notif = new Notification("NOTA DE CREDITO VENTA GENERADA EXITOSAMENTE.", Notification.Type.HUMANIZED_MESSAGE);
-    notif.setDelayMsec(1500);
-    notif.setPosition(Position.MIDDLE_CENTER);
-    notif.setIcon(FontAwesome.CHECK);
-    notif.show(Page.getCurrent());
-
-    ((FacturaVentaView) (mainUI.getNavigator().getCurrentView())).llenarTablaFacturaVenta();
-
-    close();
 
     }
 

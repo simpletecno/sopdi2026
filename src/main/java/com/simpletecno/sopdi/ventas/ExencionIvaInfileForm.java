@@ -5,6 +5,7 @@ import com.simpletecno.sopdi.SopdiUI;
 import com.simpletecno.sopdi.utilerias.Utileria;
 import com.simpletecno.sopdi.compras.IngresoDocumentosView;
 import com.simpletecno.sopdi.utilerias.ValidarTokenForm;
+import com.simpletecno.sopdi.utilerias.Transaccion;
 import com.simpletecno.sopdi.contabilidad.TransaccionesEspecialesView;
 import com.simpletecno.sopdi.extras.custom.SegmentedField;
 import com.simpletecno.sopdi.extras.custom.ToggleSwitch;
@@ -807,15 +808,21 @@ public class ExencionIvaInfileForm extends Window {
             return false;
         }
 
+        // Las mismas validaciones de la partida, antes de certificar: si fallan, no se envía nada a Infile.
+        String errorPartida = errorPartida();
+        if (errorPartida != null) {
+            Notification.show(errorPartida, Notification.Type.ERROR_MESSAGE);
+            return false;
+        }
 
         return true;
     }
 
-    public void updatePartidaTransaccion() {
+    /** Devuelve el motivo por el que la partida no se puede grabar, o null si está bien. */
+    private String errorPartida() {
 
         if(tasaCambioTxt.getDoubleValueDoNotThrow() == 0 && monedaCbx.getValue().equals("DOLARES")){
-            Notification.show("Tasa de Cambio igual a 0.0", Notification.Type.WARNING_MESSAGE);
-            return;
+            return "Tasa de Cambio igual a 0.0";
         }
 
         totalDebe = new BigDecimal(0).setScale(2, RoundingMode.HALF_UP);
@@ -831,95 +838,106 @@ public class ExencionIvaInfileForm extends Window {
         }
 
         if (totalDebe.doubleValue() != totalHaber.doubleValue()) {
-            Notification.show("Partida está descuadrada, por favor revisar."
-                    + " Debe=" + totalDebe.doubleValue() + " Haber=" + totalHaber.doubleValue(), Notification.Type.ERROR_MESSAGE);
-            return;
+            return "Partida está descuadrada, por favor revisar."
+                    + " Debe=" + totalDebe.doubleValue() + " Haber=" + totalHaber.doubleValue();
         }
         if (totalDebe.doubleValue() == 0.00 && totalHaber.doubleValue() == 0.00) {
-            Notification.show("Partida NO está completa DEBE y HABER no tienen valores validos, por favor revisar.", Notification.Type.ERROR_MESSAGE);
             System.out.println("totalDebe=" + totalDebe.doubleValue() + " totalHaber=" + totalHaber.doubleValue());
-            return;
+            return "Partida NO está completa DEBE y HABER no tienen valores validos, por favor revisar.";
+        }
+        return null;
+    }
+
+    /** Se ejecuta dentro de Transaccion.ejecutar: cualquier error sube para que se revierta todo. Sin avisos ni UI aquí. */
+    public void updatePartidaTransaccion() throws Exception {
+
+        String errorPartida = errorPartida();
+        if (errorPartida != null) {
+            throw new Exception(errorPartida);
         }
 
         /// nueva partida
-        try {
-            queryString = "INSERT INTO contabilidad_partida (IdEmpresa, CodigoPartida, CodigoCC, ";
-            queryString += "Fecha, Descripcion, TipoDocumento, IdNomenclatura, IdProveedor, NITProveedor, NombreProveedor, ";
-            queryString += "SerieDocumento, NumeroDocumento, TipoDOCA, NoDoca, UUIDDoca, MonedaDocumento, TipoCambio, ";
-            queryString += "MontoDocumento, Debe, Haber, DebeQuetzales, HaberQuetzales, Estatus ,CreadoUsuario, CreadoFechaYHora, ";
-            queryString += "Archivo, ArchivoTipo, ArchivoPeso, ArchivoNombre, ";
-            queryString += "UUID, FechaYHoraCertificacion,  XmlRequest, XmlResponse, IdProducto) ";
-            queryString += "VALUES ";
+        queryString = "INSERT INTO contabilidad_partida (IdEmpresa, CodigoPartida, CodigoCC, ";
+        queryString += "Fecha, Descripcion, TipoDocumento, IdNomenclatura, IdProveedor, NITProveedor, NombreProveedor, ";
+        queryString += "SerieDocumento, NumeroDocumento, TipoDOCA, NoDoca, UUIDDoca, MonedaDocumento, TipoCambio, ";
+        queryString += "MontoDocumento, Debe, Haber, DebeQuetzales, HaberQuetzales, Estatus ,CreadoUsuario, CreadoFechaYHora, ";
+        queryString += "Archivo, ArchivoTipo, ArchivoPeso, ArchivoNombre, ";
+        queryString += "UUID, FechaYHoraCertificacion,  XmlRequest, XmlResponse, IdProducto) ";
+        queryString += "VALUES ";
 
-            int contador = 0;
+        int contador = 0;
 
-            for (Object itemId : containerExencion.getItemIds()) {
-                Item item = containerExencion.getItem(itemId);
-                if (montoTxt.getDoubleValueDoNotThrow() == 0 && montoTxt.getDoubleValueDoNotThrow() == 0) {
-                    continue;
-                }
-
-                queryString += "(";
-                queryString += empresaId;                                               //IdEmpresa
-                queryString += ",'" + codigoPartida + "'";                                          //CodigoPartida
-                queryString += ",'" + codigoCCFactura + "'";                                        //CodigoCC
-                queryString += ",'" + Utileria.getFechaYYYYMMDD_1(fechaDt.getValue()) + "'";        //Fecha
-                                                                                            //Descripcion
-                queryString += ",'" + "EXENCiÓN IVA (N# " + documentoAfectaTxt.getValue() + " " + proveedorTxt.getValue() + " )' ";
-                queryString += ",'" + tipoDocumentoCbx.getValue() + "'";                            //TipoDocumento
-                                                                                            //IdNomenclatura
-                queryString += "," + String.valueOf(item.getItemProperty("CUENTA").getValue()).split(" ")[0];
-                queryString += "," + idProveedor;                                       //IdProveedor
-                queryString += ",'" + nitProveedotTxt.getValue() + "'";                             //NitProveedor
-                queryString += ",'" + proveedorTxt.getValue() + "'";   //NombreProveedor
-                queryString += ",'" + serieTxt.getValue().toUpperCase().trim() + "'";                             //SerieDocumento
-                queryString += ",'" + numeroTxt.getValue().trim() + "'";                                          //NumeroDocumento
-                queryString += ",'" + tipoDocumento + "'";                                          //TipoDoca
-                queryString += ",'" + documentoAfectaTxt.getValue() + "'";                          //NoDoca
-                queryString += ",'" + uuidField.getValue().toUpperCase().trim() + "'";              //UUIDDoca
-                queryString += ",'" + monedaCbx.getValue() + "'";                                   //MonedaDocumento
-                queryString += "," + tasaCambioTxt.getDoubleValueDoNotThrow();                      //TipoCambio
-                queryString += "," + montoTxt.getDoubleValueDoNotThrow();                                      //MontoDocumento
-                                                                                            //Debe
-                queryString += ", " + item.getItemProperty("DEBE").getValue();
-                                                                                            //Haber
-                queryString += ", " + item.getItemProperty("HABER").getValue();
-                                                                                            //DebeQuetzales
-                queryString += "," + Utileria.round(debe * tasaCambioTxt.getDoubleValueDoNotThrow());
-                                                                                            //HaberQuetzales
-                queryString += "," + Utileria.round(haber * tasaCambioTxt.getDoubleValueDoNotThrow());
-
-                queryString += ",'INGRESADO'";                                                      //Estatus
-                queryString += "," + ((SopdiUI) mainUI).sessionInformation.getStrUserId();          //CreadoUsuario
-                queryString += ",current_timestamp";                                                //CreadoFechaHora
-                queryString += ",null"; //archivo
-                queryString += ",'application/pdf'"; //archivo tipo
-                queryString += "," + (pdfFile != null ? pdfFile.length() : 0);    //archvio size
-                queryString += ",'" + (pdfFile != null ? pdfFile.getAbsolutePath() : "").replace("\\", "/") + "'";
-                queryString += ",'" + infileClient.getUUID() + "'";                                                   //UUID
-                queryString += ",'" + fechaYHoraCertificacion + "'";                                //FechaYHoraCertificacion
-                queryString += ",'" + xmlRequest + "'";                                             //XmlRequest
-                queryString += ",'" + xmlResponse + "'";                                            //XmlResponse
-                queryString += ", " + idProductoExencion + "\n";                                  //IdProducto
-                queryString += "),";
-
-                contador = contador + 1;
+        for (Object itemId : containerExencion.getItemIds()) {
+            Item item = containerExencion.getItem(itemId);
+            if (montoTxt.getDoubleValueDoNotThrow() == 0 && montoTxt.getDoubleValueDoNotThrow() == 0) {
+                continue;
             }
 
-            queryString = queryString.substring(0, queryString.length() - 1);  //quitar la ultima coma
+            queryString += "(";
+            queryString += empresaId;                                               //IdEmpresa
+            queryString += ",'" + codigoPartida + "'";                                          //CodigoPartida
+            queryString += ",'" + codigoCCFactura + "'";                                        //CodigoCC
+            queryString += ",'" + Utileria.getFechaYYYYMMDD_1(fechaDt.getValue()) + "'";        //Fecha
+                                                                                        //Descripcion
+            queryString += ",'" + "EXENCiÓN IVA (N# " + documentoAfectaTxt.getValue() + " " + proveedorTxt.getValue() + " )' ";
+            queryString += ",'" + tipoDocumentoCbx.getValue() + "'";                            //TipoDocumento
+                                                                                        //IdNomenclatura
+            queryString += "," + String.valueOf(item.getItemProperty("CUENTA").getValue()).split(" ")[0];
+            queryString += "," + idProveedor;                                       //IdProveedor
+            queryString += ",'" + nitProveedotTxt.getValue() + "'";                             //NitProveedor
+            queryString += ",'" + proveedorTxt.getValue() + "'";   //NombreProveedor
+            queryString += ",'" + serieTxt.getValue().toUpperCase().trim() + "'";                             //SerieDocumento
+            queryString += ",'" + numeroTxt.getValue().trim() + "'";                                          //NumeroDocumento
+            queryString += ",'" + tipoDocumento + "'";                                          //TipoDoca
+            queryString += ",'" + documentoAfectaTxt.getValue() + "'";                          //NoDoca
+            queryString += ",'" + uuidField.getValue().toUpperCase().trim() + "'";              //UUIDDoca
+            queryString += ",'" + monedaCbx.getValue() + "'";                                   //MonedaDocumento
+            queryString += "," + tasaCambioTxt.getDoubleValueDoNotThrow();                      //TipoCambio
+            queryString += "," + montoTxt.getDoubleValueDoNotThrow();                                      //MontoDocumento
+                                                                                        //Debe
+            queryString += ", " + item.getItemProperty("DEBE").getValue();
+                                                                                        //Haber
+            queryString += ", " + item.getItemProperty("HABER").getValue();
+                                                                                        //DebeQuetzales
+            queryString += "," + Utileria.round(debe * tasaCambioTxt.getDoubleValueDoNotThrow());
+                                                                                        //HaberQuetzales
+            queryString += "," + Utileria.round(haber * tasaCambioTxt.getDoubleValueDoNotThrow());
 
-            System.out.println("\nquery insert exención iva = " + queryString);
+            queryString += ",'INGRESADO'";                                                      //Estatus
+            queryString += "," + ((SopdiUI) mainUI).sessionInformation.getStrUserId();          //CreadoUsuario
+            queryString += ",current_timestamp";                                                //CreadoFechaHora
+            queryString += ",null"; //archivo
+            queryString += ",'application/pdf'"; //archivo tipo
+            queryString += "," + (pdfFile != null ? pdfFile.length() : 0);    //archvio size
+            queryString += ",'" + (pdfFile != null ? pdfFile.getAbsolutePath() : "").replace("\\", "/") + "'";
+            queryString += ",'" + infileClient.getUUID() + "'";                                                   //UUID
+            queryString += ",'" + fechaYHoraCertificacion + "'";                                //FechaYHoraCertificacion
+            queryString += ",'" + xmlRequest + "'";                                             //XmlRequest
+            queryString += ",'" + xmlResponse + "'";                                            //XmlResponse
+            queryString += ", " + idProductoExencion + "\n";                                  //IdProducto
+            queryString += "),";
 
-            stQuery = ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection().createStatement();
-            stQuery.executeUpdate(queryString);
+            contador = contador + 1;
+        }
 
-            Notification notif = new Notification("Registro ingresado exitosamente",
-                    Notification.Type.HUMANIZED_MESSAGE);
-            notif.setDelayMsec(1500);
-            notif.setPosition(Position.MIDDLE_CENTER);
-            notif.setIcon(FontAwesome.CHECK);
-            notif.show(Page.getCurrent());
+        queryString = queryString.substring(0, queryString.length() - 1);  //quitar la ultima coma
 
+        System.out.println("\nquery insert exención iva = " + queryString);
+
+        stQuery = ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection().createStatement();
+        stQuery.executeUpdate(queryString);
+
+        queryString = " UPDATE contabilidad_partida SET ";
+        queryString += " Referencia = 'NO'";
+        queryString += " WHERE CodigoPartida = '" + codigoCCFactura + "'";
+        queryString += " AND IdEmpresa = " + empresaId;
+
+        stQuery = ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection().createStatement();
+        stQuery.executeUpdate(queryString);
+    }
+
+    private void refrescarYCerrar() {
+        try {
             if (mainUI.getNavigator().getCurrentView().getClass().getSimpleName().equals("TransaccionesEspecialesView")) {
                 ((TransaccionesEspecialesView) (mainUI.getNavigator().getCurrentView())).llenarTablaFactura(empresaId);
             } else if (mainUI.getNavigator().getCurrentView().getClass().getSimpleName().equals("IngresoDocumentosView")) {
@@ -927,21 +945,20 @@ public class ExencionIvaInfileForm extends Window {
             } else if (mainUI.getNavigator().getCurrentView().getClass().getSimpleName().equals("FacturaVentaView")) {
                 ((FacturaVentaView) (mainUI.getNavigator().getCurrentView())).llenarTablaFacturaVenta();
             }
+        } catch (Exception ex) {
+            Logger.getLogger(this.getClass().getName()).log(Level.WARNING, "No se pudo refrescar la vista que abrió la exención de IVA", ex);
+        }
+        close();
+    }
 
-            queryString = " UPDATE contabilidad_partida SET ";
-            queryString += " Referencia = 'NO'";
-            queryString += " WHERE CodigoPartida = '" + codigoCCFactura + "'";
-            queryString += " AND IdEmpresa = " + empresaId;
+    private void enviarAlertaError(Exception ex1) {
+        try {
+            String[] emailsTo = {"alerta@simpletecno.com"};
+            MyEmailMessanger eMail = new MyEmailMessanger();
 
-            stQuery = ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection().createStatement();
-            stQuery.executeUpdate(queryString);
-
-            close();
-
-        } catch (Exception ex1) {
-            System.out.println("Error al insertar EXENCIÓN IVA : " + ex1.getMessage());
-            Notification.show("Error al insertar la EXENCIÓN IVA : " + ex1.getMessage(), Notification.Type.ERROR_MESSAGE);
-            ex1.printStackTrace();
+            eMail.postMail(emailsTo, "Error en SOPDI", "Error en base de datos :  " + this.getClass().getName() + " -->" + ex1.getMessage());
+        } catch (MessagingException ex2) {
+            Logger.getLogger(SopdiUI.class.getName()).log(Level.SEVERE, null, ex2);
         }
     }
 
@@ -1078,10 +1095,28 @@ public class ExencionIvaInfileForm extends Window {
                     }
                 }
 
-                updatePartidaTransaccion();
+                // La contabilidad va en una sola transacción; los avisos, el correo, el refresco y el cierre van después.
+                try {
+                    Transaccion.ejecutar(((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection(), c -> {
+                        updatePartidaTransaccion();
+                        return null;
+                    });
+                } catch (Exception ex) {
+                    Logger.getLogger(this.getClass().getName()).log(Level.SEVERE,
+                            "Error al contabilizar la exención de IVA" + (usoFel ? " (UUID " + infileClient.getUUID() + ", registro FEL " + idRegistroFel + ")" : ""), ex);
+                    enviarAlertaError(ex);
+                    if (usoFel) {
+                        // El CIVA ya está certificado: no se deja la ventana lista para enviarlo otra vez.
+                        Notification.show("Documento certificado y registrado (UUID " + infileClient.getUUID()
+                                + "), pero la contabilidad falló; avise.", Notification.Type.ERROR_MESSAGE);
+                        refrescarYCerrar();
+                    } else {
+                        Notification.show("Error al insertar la EXENCIÓN IVA : " + ex.getMessage(), Notification.Type.ERROR_MESSAGE);
+                    }
+                    return;
+                }
 
                 if (usoFel) {
-                    // Hasta que updatePartidaTransaccion informe su resultado, se marca al volver de ella.
                     try {
                         CertificadoFelRepositorio.marcarContabilizado(
                                 ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection(), idRegistroFel);
@@ -1092,6 +1127,15 @@ public class ExencionIvaInfileForm extends Window {
                                 + infileClient.getUUID() + "); avise.", Notification.Type.WARNING_MESSAGE);
                     }
                 }
+
+                Notification notif = new Notification("Registro ingresado exitosamente",
+                        Notification.Type.HUMANIZED_MESSAGE);
+                notif.setDelayMsec(1500);
+                notif.setPosition(Position.MIDDLE_CENTER);
+                notif.setIcon(FontAwesome.CHECK);
+                notif.show(Page.getCurrent());
+
+                refrescarYCerrar();
             } finally {
                 guardarBtn.setEnabled(true);
             }
