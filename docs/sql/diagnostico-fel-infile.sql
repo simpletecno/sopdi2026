@@ -13,6 +13,7 @@
 SELECT IdEmpresa, UUID, Estado, COUNT(*) AS Veces,
        MIN(Id) AS PrimerId, MAX(Id) AS UltimoId
 FROM certificado_fel_infile
+WHERE UUID IS NOT NULL AND UUID <> ''  -- tras la migracion, rechazos e intentos no emitidos tienen UUID NULL
 GROUP BY IdEmpresa, UUID, Estado
 HAVING COUNT(*) > 1
 ORDER BY IdEmpresa, Veces DESC;

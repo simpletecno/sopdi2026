@@ -1,6 +1,81 @@
 # Certificación FEL con Infile — estado actual
 
-Fecha del análisis: 2026-12-04. Rama `Jose_abril` (con cambios sin confirmar en `PagosCuotasInfileView`).
+## Estado después de los cambios (2026-12-08)
+
+Las secciones 1 a 7 de abajo son el análisis original del 2026-12-04 y se conservan como historia: describen el comportamiento **anterior**. Esta sección describe el código ya implementado en la rama `Jose_abril` (**sin desplegar**; el despliegue requiere aplicar antes la migración, ver `pruebas-manuales.md`).
+
+### Flujo nuevo
+
+Todas las pantallas (pagos de cuotas, factura de venta, nota de crédito, exención de IVA y anulación) certifican por un único punto: `extras/infile/CertificacionFel.certificar`. Cada pantalla crea un `InfileClient` nuevo por llamada y le pasa un `IntentoFel` (pantalla, tipo de documento, identificador, NIT, monto, UUID de referencia, usuario, estado de éxito).
+
+```
+1. Revisar bloqueo: ¿hay una fila ENVIANDO/INDETERMINADA, o certificada desde pantalla y sin contabilizar,
+   con la misma llave?                                                          → BLOQUEADA, no se envía
+2. INSERT de la fila con Estado = ENVIANDO (antes de enviar)
+3. InfileClient envía y se clasifica la respuesta (CertificacionResultado)
+4. UPDATE de la MISMA fila con el resultado:
+     INGRESADO / ANULADO  (certificado)     RECHAZADA (Infile/SAT rechazó)
+     NO_ENVIADA (falló antes de enviar)     INDETERMINADA (se envió y no se sabe)
+5. Si certificó: la pantalla hace la contabilidad en su propia transacción (Transaccion.ejecutar)
+   y, si termina bien, marca ContabilizadoEn = NOW() en la misma fila
+6. PDF: se intenta bajar (InfileClient.descargarPdf, con timeouts); si falla, solo se avisa
+```
+
+- **Una sola tabla, una fila por envío**: `certificado_fel_infile` (migración `src/main/resources/certificado_fel_infile_setup.sql`). Incluye `Estado`, `Pantalla`, `TipoDocumento`, `NitReceptor`, `Monto`, `UuidReferencia`, `IdUsuario`, `HttpStatus`, `XmlEnviado`, `Error`, `ContabilizadoEn`, `ResueltoPor`, `MotivoResolucion`. `Fecha` pasó a `FechaCertificacion` (admite NULL) y se agregó `FechaEmision`.
+- **Documentos válidos** = `Estado IN ('INGRESADO','ANULADO')`. **Contabilidad pendiente** = esos estados con `ContabilizadoEn IS NULL AND Pantalla IS NOT NULL`.
+- **Un resultado incierto nunca se reintenta solo**: la fila `ENVIANDO`/`INDETERMINADA` bloquea un nuevo envío del mismo documento (empresa + tipo + NIT + monto + referencia) hasta resolverla a mano con `docs/sql/fel-infile-resolver-intento.sql`.
+- **Los botones se deshabilitan** mientras se procesa; una excepción de `certificar` tras certificar deja la fila en `ENVIANDO` (bloquea y se resuelve) y la pantalla muestra el UUID.
+- La contabilidad ya no puede quedar a medias en silencio: va en una transacción; si falla, el DTE queda `INGRESADO` con `ContabilizadoEn` NULL y el usuario ve "Documento certificado y registrado (UUID …), pero la contabilidad falló; avise.".
+- Las facturas sin FEL ya no insertan una fila vacía en `certificado_fel_infile`.
+- La API (`api/PagoFacturaBackend`) usa el nombre de columna nuevo (`FechaCertificacion`); su lógica no cambió.
+- Credenciales del `Emisor`: no se registran en logs ni en la tabla; las cabeceras HTTP no se guardan.
+
+### Escenarios F1–F9: qué corrige cada tarea
+
+| # | Estado | Corregido por |
+|---|---|---|
+| F1 Rechazo sin registro | Corregido | Tarea 4–5 (repositorio y servicio guardan `RECHAZADA` con la respuesta) y Tareas 6–10 (pantallas). |
+| F2 Fallo antes de enviar | Corregido | Tarea 5: fila `NO_ENVIADA` con `Error`; se puede reintentar. |
+| F3 Fallo después de enviar tratado como rechazo | Corregido | Tarea 1 (clasificación y respuesta incompleta → `INDETERMINADA`) y Tarea 5 (bloqueo hasta resolver). Pendiente la carrera entre sesiones (ver limitaciones). |
+| F4 Falla el PDF | Corregido | Tarea 2 (`descargarPdf` con timeouts, escritura a temporal, sin `Notification`) y Tarea 6 (el PDF ya no impide guardar). |
+| F5 Falla un INSERT contable | Corregido | Tarea 6 (cuotas: el certificado ya no se pierde en el rollback) y Tareas 11, 12 y 13 (transacción por pantalla; `ContabilizadoEn` solo si terminó bien). |
+| F6 Falla el INSERT del certificado | Corregido | Tarea 3 (`Descripcion` a 255, utf8mb4) y Tarea 4 (`PreparedStatement`, recorte de textos). |
+| F7 Anulación con resultado incierto | Corregido | Tarea 10 (misma ruta que los demás: `INDETERMINADA` y bloqueo). |
+| F8 NPE en anulación exitosa | Corregido | Hotfix 2026-12-08 y Tarea 10 (el INSERT concatenado desapareció). **Falta desplegar**; las anulaciones hechas desde 2026-09-17 en producción siguen pendientes de revisar (diagnóstico d del plan). |
+| F9 NC con fecha ilegible | Corregido | Tarea 3 (`FechaCertificacion` admite NULL) y Tareas 5 y 8. |
+
+### Limitaciones conocidas y pendientes
+
+- **Carrera entre sesiones.** El `SELECT` de bloqueo y el `INSERT` de `ENVIANDO` no son atómicos: dos sesiones distintas que certifiquen el mismo documento al mismo tiempo pueden enviar ambas y duplicar el DTE. Dentro de una sesión no ocurre. Arreglo posible: `GET_LOCK` de MariaDB o `SELECT … FOR UPDATE` alrededor de revisión + registro.
+- **Bloqueo por contabilidad pendiente (corregido en la revisión final, 2026-12-08).** El bloqueo también considera las filas `INGRESADO`/`ANULADO` con `ContabilizadoEn IS NULL AND Pantalla IS NOT NULL`, así que un documento certificado cuya contabilidad falló ya no permite emitir un segundo DTE. Costo aceptado: un documento legítimamente distinto con la misma empresa + tipo + NIT + monto + referencia queda bloqueado hasta marcar la contabilidad pendiente con (b) de `fel-infile-resolver-intento.sql`. Los certificados ya contabilizados, los históricos y los de la API (sin `Pantalla`) no bloquean; cada pantalla conserva su propia validación de "ya certificado". Además: en pagos de cuotas, tras un fallo contable con DTE certificado, "Pagar Cuotas" queda deshabilitado y la boleta se limpia; en los formularios, un fallo del correo de alerta (`enviarAlertaError` atrapa cualquier excepción) ya no impide cerrar la ventana. El bloqueo no compara montos `NULL`.
+- **Fallo de red al conectar (corregido en la revisión final).** `InfileClient` conecta (`conn.connect()`) antes de marcar el envío como iniciado: DNS, conexión rechazada o timeout de conexión quedan `NO_ENVIADA` (se puede reintentar), no `INDETERMINADA`. Un timeout de lectura después de enviar sigue siendo `INDETERMINADA`.
+- **Mensajes.** `BLOQUEADA` dice "pendiente de resolver … resultado desconocido o contabilidad pendiente"; `NO_ENVIADA` sin excepción muestra "motivo local (datos incompletos)" en vez de `null`.
+- **Despliegue.** Ventana fuera de horario, sin nadie certificando entre la migración y la recarga de clases (ver `pruebas-manuales.md`, "Orden de despliegue"). `deploy-classes` copia todo `target/classes`: confirmar que no viajan otros cambios sin commit.
+- **[PENDIENTE] Zona horaria de la JVM de Tomcat en producción.** `FechaCertificacion` y `FechaEmision` se escriben con la zona de la JVM; confirmar que es `America/Guatemala`.
+- **[PENDIENTE] Antes de desplegar:** pasar un `JsonResponse` real de anulación (filas anteriores al 2026-09-17) por `CertificacionResultado.analizar` y confirmar que sale `CERTIFICADA`; correr la migración y un ciclo de `certificar` en una copia con MariaDB 10.11.
+- **Exención de IVA (preexistente).** `xmlRequest`, `xmlResponse` y `fechaYHoraCertificacion` nunca se asignan, por lo que se escribe la cadena `'null'` en esos campos.
+- **Fixtures sintéticos.** Las pruebas de `InfileClient`/`CertificacionFel` usan respuestas JSON inventadas, sobre todo la anulación (`anulacionExitosaEsCertificada`). Reemplazarlas por respuestas reales anonimizadas (Tarea 0, pasos 2–3, a cargo del usuario).
+- **Migración probada solo en MariaDB 12.2.** Producción es 10.11: probar el script allí (en una copia) antes de aplicarlo.
+- **Charset.** Antes de migrar, revisar acentos en `Descripcion`, `InformacionAdicional` y `JsonResponse`: si ya hay doble codificación (UTF-8 guardado en `latin1`), la conversión a `utf8mb4` la duplicaría. Correr el script con cliente `--default-character-set=utf8mb4`.
+- **Consultas de diagnóstico (Tarea 0).** `docs/sql/diagnostico-fel-infile.sql` está sin correr en producción: falta saber si ya hay DTE sin registro o duplicados, y cuántas anulaciones quedaron sin reflejar desde 2026-09-17.
+- **PDF.** Decisión del usuario (2026-12-08): el PDF se sobrescribe al descargar con éxito y, si falla, solo se informa. La estrategia de descarga/reintento posterior (volver a obtenerlo con el UUID) se diseña después. Hoy un PDF caído deja la ruta vacía.
+- **Sin conciliación automática.** Los `INDETERMINADA` se resuelven a mano. **[PENDIENTE]** averiguar si Infile ofrece consulta de estado por identificador. Una pantalla de conciliación requiere una fila nueva en `opcion_menu` (fuera de alcance).
+- **Pendientes menores del ledger** (conviene revisar):
+  - Una anulación guarda en `Monto` el `MontoDocumento` de la partida, que puede ser el monto sin IVA (solo informativo).
+  - `FacturaVentaAnularForm`: el NPE con `ArchivoNombre` NULL quedó corregido (se omite la descarga con el WARNING de PDF, y `InfileClient.descargarPdf` devuelve `null` si falta ruta o UUID); el cierre sigue siendo silencioso si la fila no tiene UUID.
+  - `IntentoFel` no valida que `estadoCertificado` sea `INGRESADO` o `ANULADO`; `Saldo`/`Creditos` no se recortan.
+  - Una respuesta incompleta puede guardar serie `''` o número 0 (lo cubre `validarDte`).
+  - Si falla `getGeneratedKeys` o el guardado de una `RECHAZADA`, la fila queda `ENVIANDO` (se resuelve con (a), (d) y (e) del SQL).
+  - El log `SEVERE` de un fallo de guardado incluye el `xml_certificado` en base64.
+  - `cambiarEstatusToken` traga su propio error dentro de la transacción (un token podría quedar sin consumir); si falla `marcarContabilizado`, el WARNING puede quedar tapado por el aviso de éxito.
+  - Temporales `pdf-*.tmp` huérfanos si la JVM muere durante una descarga.
+  - Queda sin tocar el resto del SQL concatenado de esas pantallas (pasar a `PreparedStatement` es trabajo aparte).
+
+---
+
+## Análisis original (2026-12-04)
+
+Fecha del análisis: 2026-12-04 (describe el comportamiento anterior a los cambios). Rama `Jose_abril` (con cambios sin confirmar en `PagosCuotasInfileView`).
 Objetivo de este documento: describir cómo funciona hoy la certificación con Infile y **por qué no queda nada guardado cuando algo falla**. No propone cambios; eso va en `plan.md`.
 
 ## 1. Piezas
