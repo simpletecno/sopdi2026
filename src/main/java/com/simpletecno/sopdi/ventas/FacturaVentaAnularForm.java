@@ -228,7 +228,7 @@ public class FacturaVentaAnularForm extends Window {
                             queryString +=  " Fecha, Origen, Descripcion, Saldo, Creditos, AlertasInfile, AlertasSat, ";
                             queryString +=  " InformacionAdicional, UUID, Serie, Numero, JsonResponse, CodigoPartida, IdEmpresa, Estado) ";
                             queryString +=  " VALUES (";
-                            queryString +=  "'" +Utileria.getFechaYYYYMMDDHHMMSS(infileClient.getFechaHoraEmision()) + "'";
+                            queryString +=  "'" +Utileria.getFechaYYYYMMDDHHMMSS(infileClient.getFechaHoraCertificacion()) + "'";
                             queryString +=  ", '" + infileClient.getOrigen() + "'";
                             queryString +=  ", '" + infileClient.getDescripcion() + "'";
                             queryString +=  ", '" + infileClient.getSaldo() + "'";
