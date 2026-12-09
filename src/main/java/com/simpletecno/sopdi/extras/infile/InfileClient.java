@@ -10,6 +10,9 @@ import java.net.ConnectException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLConnection;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -26,7 +29,11 @@ public class InfileClient {
     public final static int EXENTOIVA_FRASE = 4;
     public final static int ESCENARIO_FUNDACION = 10;
 
+    private static final Logger LOG = Logger.getLogger(InfileClient.class.getName());
+
     private final Emisor emisor;
+    private final String url;
+    int readTimeoutMs = 30000;
 
 
     final BigDecimal IVA_RATE     = new BigDecimal("0.12");
@@ -42,6 +49,8 @@ public class InfileClient {
     private int ultimoHttp;
     private String respuesta;
     private JSONObject jsonRespuesta;  // variable global para guardar la respuesta
+    private String ultimoXml;
+    private String ultimoError;
 
     HttpURLConnection conn = null;
 
@@ -49,7 +58,59 @@ public class InfileClient {
     private Date fechaHoraEmision;
 
     public InfileClient(Emisor emisor) {
+        this(emisor, URL);
+    }
+
+    /** Para pruebas: permite apuntar a otro servidor. */
+    InfileClient(Emisor emisor, String url) {
         this.emisor = emisor;
+        this.url = url;
+    }
+
+    /** Resultado del ultimo envio (generar* o anulacion). */
+    public CertificacionResultado getUltimoResultado() {
+        return CertificacionResultado.analizar(respuesta, ultimoHttp, envioIniciado);
+    }
+
+    /** Codigo HTTP del ultimo envio; 0 si no hubo respuesta. */
+    public int getUltimoHttp() {
+        return ultimoHttp;
+    }
+
+    /** XML enviado en el ultimo intento; null si no se llego a armar. */
+    public String getUltimoXml() {
+        return ultimoXml;
+    }
+
+    /** clase: mensaje de la excepcion atrapada en el ultimo envio, o null. */
+    public String getUltimoError() {
+        return ultimoError;
+    }
+
+    /** Para pruebas: simula una respuesta recibida. */
+    void cargarRespuesta(String json, int http) {
+        this.respuesta = json;
+        this.ultimoHttp = http;
+        this.envioIniciado = true;
+        try {
+            this.jsonRespuesta = new JSONObject(json);
+        } catch (RuntimeException ex) {
+            this.jsonRespuesta = null;
+        }
+    }
+
+    private static String leerRespuesta(InputStream responseStream) throws IOException {
+        if (responseStream == null) {
+            return "";
+        }
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(responseStream, StandardCharsets.UTF_8))) {
+            String inputLine;
+            StringBuilder response = new StringBuilder();
+            while ((inputLine = in.readLine()) != null) {
+                response.append(inputLine);
+            }
+            return response.toString();
+        }
     }
 
     /** Variante para REST; las interfaces booleanas anteriores se conservan. */
@@ -140,6 +201,8 @@ public class InfileClient {
         jsonRespuesta = null;
         envioIniciado = false;
         ultimoHttp = 0;
+        ultimoXml = null;
+        ultimoError = null;
         try {
 
             fechaHoraEmision = FechaEmision;
@@ -155,10 +218,9 @@ public class InfileClient {
 
             if (frasesParaDocumento == null) return false;
 
-            URL url = new URL(URL);
-            conn = (HttpURLConnection) url.openConnection();
+            conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setConnectTimeout(15000);
-            conn.setReadTimeout(30000);
+            conn.setReadTimeout(readTimeoutMs);
 
             // Configurar headers
             conn.setRequestMethod("POST");
@@ -189,8 +251,11 @@ public class InfileClient {
             );
 
 
+            ultimoXml = xmlContent;
             Logger.getLogger(getClass().getName()).fine("Documento FEL preparado");
 
+            // Conectar antes: un fallo de DNS, conexion rechazada o timeout de conexion no llego a Infile.
+            conn.connect();
             // A partir de aquí un fallo puede ocultar una certificación remota.
             envioIniciado = true;
             try (OutputStream os = conn.getOutputStream()) {
@@ -202,27 +267,19 @@ public class InfileClient {
             int responseCode = conn.getResponseCode();
             ultimoHttp = responseCode;
             InputStream responseStream = (responseCode == 200) ? conn.getInputStream() : conn.getErrorStream();
-            BufferedReader in = new BufferedReader(new InputStreamReader(responseStream));
-            String inputLine;
-            StringBuilder response = new StringBuilder();
-
-            while ((inputLine = in.readLine()) != null) {
-                response.append(inputLine);
-            }
-            in.close();
+            respuesta = leerRespuesta(responseStream);
 
             // Mostrar respuesta
             Logger.getLogger(getClass().getName()).fine("Respuesta FEL recibida");
 
-            respuesta = response.toString();
 
             jsonRespuesta = new JSONObject(respuesta);
 
             return this.getResultado();
 
         } catch (Exception ex) {
-            System.out.println("Error en el boton nuevo" + ex);
-            ex.printStackTrace();
+            ultimoError = ex.getClass().getSimpleName() + ": " + ex.getMessage();
+            LOG.log(Level.SEVERE, "Error enviando el documento a Infile", ex);
             return false;
         }finally {
             if (conn != null) {
@@ -453,12 +510,18 @@ public class InfileClient {
 
     public boolean generarAnulacion(String numeroDocumentoAAnular, String idReceptor, String identificador,
                                    String motivoAnulacion, Date fechaDocumentoBase, Date fechaHoraAnulacion) {
+        envioIniciado = false;
+        ultimoHttp = 0;
+        respuesta = null;
+        jsonRespuesta = null;
+        ultimoXml = null;
+        ultimoError = null;
+        fechaHoraEmision = fechaHoraAnulacion;
         try {
-            URL url = new URL(URL);
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn = (HttpURLConnection) new URL(url).openConnection();
 
             conn.setConnectTimeout(15000);
-            conn.setReadTimeout(30000);
+            conn.setReadTimeout(readTimeoutMs);
 
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
@@ -491,37 +554,27 @@ public class InfileClient {
             xml.append("</dte:GTAnulacionDocumento>");
 
 
-            System.out.println("XML generado:\n" + xml);
+            ultimoXml = xml.toString();
 
+            // Conectar antes: un fallo de DNS, conexion rechazada o timeout de conexion no llego a Infile.
+            conn.connect();
+            envioIniciado = true;
             try (OutputStream os = conn.getOutputStream()) {
                 byte[] input = xml.toString().getBytes(StandardCharsets.UTF_8);
                 os.write(input, 0, input.length);
             }
 
             int responseCode = conn.getResponseCode();
+            ultimoHttp = responseCode;
             InputStream responseStream = (responseCode == 200) ? conn.getInputStream() : conn.getErrorStream();
-            BufferedReader in = new BufferedReader(new InputStreamReader(responseStream));
-            String inputLine;
-            StringBuilder response = new StringBuilder();
-
-            while ((inputLine = in.readLine()) != null) {
-                response.append(inputLine);
-            }
-            in.close();
-
-            respuesta = response.toString();
+            respuesta = leerRespuesta(responseStream);
             jsonRespuesta = new JSONObject(respuesta);
-
-            // Mostrar respuesta
-            System.out.println("Respuesta del servidor:");
-            System.out.println(response);
-            System.out.println("Response Code: " + responseCode);
 
             return this.getResultado();
 
         } catch (Exception ex) {
-            System.out.println("Error enviando la anulación: " + ex);
-            ex.printStackTrace();
+            ultimoError = ex.getClass().getSimpleName() + ": " + ex.getMessage();
+            LOG.log(Level.SEVERE, "Error enviando la anulación a Infile", ex);
             return false;
         } finally {
             if (conn != null) {
@@ -531,97 +584,98 @@ public class InfileClient {
     }
 
     public File obtenerDTEPdf(String savePath) {
-        byte[] buffer = new byte[1024];
-        int bytesRead;
-
-        try {
-            URL pdfFileUrl = new URL(PDF_URL + getUUID());
-            File pdfFile = new File(savePath);
-
-            Logger.getLogger(this.getClass().getName()).log(Level.INFO, "Conectando a: " + pdfFileUrl);
-
-            URLConnection urlConn = pdfFileUrl.openConnection();
-
-            if (!"application/pdf".equalsIgnoreCase(urlConn.getContentType())) {
-                Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "La respuesta no es un PDF válido.");
-                Notification.show("No se pudo obtener el PDF de la factura.", Notification.Type.ERROR_MESSAGE);
-                return null;
-            }
-
-            try  {
-
-                System.out.println("Descargando PDF desde: " + pdfFileUrl);
-                System.out.println("Guardando PDF en: " + pdfFile.getAbsolutePath());
-
-                if(!pdfFile.getParentFile().exists()) {
-                    pdfFile.getParentFile().mkdirs(); // Crea el directorio si no existe
-                }
-
-                InputStream inputStream = urlConn.getInputStream();
-                FileOutputStream fos = new FileOutputStream(pdfFile);
-
-                while ((bytesRead = inputStream.read(buffer)) != -1) {
-                    fos.write(buffer, 0, bytesRead);
-                }
-
-                Logger.getLogger(this.getClass().getName()).log(Level.INFO, "PDF descargado correctamente en: " + savePath);
-
-            } catch (ConnectException ce) {
-                Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "Error de conexión al obtener el PDF: " + ce.getMessage());
-                Notification.show("Error de conexión al obtener el PDF.", Notification.Type.ERROR_MESSAGE);
-            }
-            return pdfFile;
-        } catch (Exception ex) {
-            Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "Fallo al obtener el PDF: " + ex.getMessage());
-            Notification.show("Error inesperado al obtener el PDF.", Notification.Type.ERROR_MESSAGE);
-        }
-        return null;
+        return obtenerDTEPdf(getUUID(), savePath);
     }
 
     public static File obtenerDTEPdf(String UUID, String savePath) {
-        byte[] buffer = new byte[1024];
-        int bytesRead;
+        String[] aviso = new String[1];
+        File pdf = descargar(UUID, savePath, PDF_URL, 30000, aviso);
+        if (pdf == null && aviso[0] != null) {
+            Notification.show(aviso[0], Notification.Type.ERROR_MESSAGE);
+        }
+        return pdf;
+    }
 
+    /**
+     * Descarga el PDF del DTE sin tocar la UI. Devuelve null ante cualquier fallo y
+     * no deja archivo parcial en disco.
+     */
+    public static File descargarPdf(String uuid, String rutaDestino) {
+        return descargarPdf(uuid, rutaDestino, PDF_URL);
+    }
+
+    /** Para pruebas: permite apuntar a otro servidor (urlBase termina donde empieza el uuid). */
+    static File descargarPdf(String uuid, String rutaDestino, String urlBase) {
+        return descargar(uuid, rutaDestino, urlBase, 30000, new String[1]);
+    }
+
+    /** Para pruebas: ademas fija el timeout de lectura. */
+    static File descargarPdf(String uuid, String rutaDestino, String urlBase, int readTimeoutMs) {
+        return descargar(uuid, rutaDestino, urlBase, readTimeoutMs, new String[1]);
+    }
+
+    /** aviso[0] recibe el mensaje para el usuario cuando falla (lo muestran los metodos con UI). */
+    private static File descargar(String uuid, String rutaDestino, String urlBase, int readTimeoutMs, String[] aviso) {
+        if (rutaDestino == null || rutaDestino.isEmpty() || uuid == null || uuid.isEmpty()) {
+            LOG.log(Level.SEVERE, "No se descarga el PDF: falta la ruta de destino o el UUID.");
+            aviso[0] = "No se pudo obtener el PDF de la factura.";
+            return null;
+        }
+        File pdfFile = new File(rutaDestino);
+        File temporal = null;
         try {
-            URL pdfFileUrl = new URL(PDF_URL + UUID);
-            File pdfFile = new File(savePath);
-
-            Logger.getLogger(InfileClient.class.getName()).log(Level.INFO, "Conectando a: " + pdfFileUrl);
+            URL pdfFileUrl = new URL(urlBase + uuid);
+            LOG.log(Level.INFO, "Conectando a: {0}", pdfFileUrl);
 
             URLConnection urlConn = pdfFileUrl.openConnection();
+            urlConn.setConnectTimeout(15000);
+            urlConn.setReadTimeout(readTimeoutMs);
 
             if (!"application/pdf".equalsIgnoreCase(urlConn.getContentType())) {
-                Logger.getLogger(InfileClient.class.getName()).log(Level.SEVERE, "La respuesta no es un PDF válido.");
-                Notification.show("No se pudo obtener el PDF de la factura.", Notification.Type.ERROR_MESSAGE);
+                LOG.log(Level.SEVERE, "La respuesta no es un PDF válido.");
+                aviso[0] = "No se pudo obtener el PDF de la factura.";
                 return null;
             }
 
-            try  {
+            File padre = pdfFile.getAbsoluteFile().getParentFile();
+            if (padre != null && !padre.exists()) {
+                padre.mkdirs(); // Crea el directorio si no existe
+            }
 
-                System.out.println("Descargando PDF desde: " + pdfFileUrl);
-                System.out.println("Guardando PDF en: " + pdfFile.getAbsolutePath());
-
-                if(!pdfFile.getParentFile().exists()) {
-                    pdfFile.getParentFile().mkdirs(); // Crea el directorio si no existe
-                }
-
-                InputStream inputStream = urlConn.getInputStream();
-                FileOutputStream fos = new FileOutputStream(pdfFile);
-
+            temporal = File.createTempFile("pdf-", ".tmp", padre != null ? padre : new File("."));
+            long esperado = urlConn.getContentLengthLong();
+            long recibido = 0;
+            byte[] buffer = new byte[1024];
+            int bytesRead;
+            try (InputStream inputStream = urlConn.getInputStream();
+                 FileOutputStream fos = new FileOutputStream(temporal)) {
                 while ((bytesRead = inputStream.read(buffer)) != -1) {
                     fos.write(buffer, 0, bytesRead);
+                    recibido += bytesRead;
                 }
-
-                Logger.getLogger(InfileClient.class.getName()).log(Level.INFO, "PDF descargado correctamente en: " + savePath);
-
-            } catch (ConnectException ce) {
-                Logger.getLogger(InfileClient.class.getName()).log(Level.SEVERE, "Error de conexión al obtener el PDF: " + ce.getMessage());
-                Notification.show("Error de conexión al obtener el PDF.", Notification.Type.ERROR_MESSAGE);
             }
+            if (esperado > 0 && recibido != esperado) {
+                throw new IOException("Descarga incompleta: " + recibido + " de " + esperado + " bytes");
+            }
+
+            try {
+                Files.move(temporal.toPath(), pdfFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException am) {
+                Files.move(temporal.toPath(), pdfFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            temporal = null;
+            LOG.log(Level.INFO, "PDF descargado correctamente en: {0}", rutaDestino);
             return pdfFile;
+        } catch (ConnectException ce) {
+            LOG.log(Level.SEVERE, "Error de conexión al obtener el PDF: " + ce.getMessage());
+            aviso[0] = "Error de conexión al obtener el PDF.";
         } catch (Exception ex) {
-            Logger.getLogger(InfileClient.class.getName()).log(Level.SEVERE, "Fallo al obtener el PDF: " + ex.getMessage());
-            Notification.show("Error inesperado al obtener el PDF.", Notification.Type.ERROR_MESSAGE);
+            LOG.log(Level.SEVERE, "Fallo al obtener el PDF: " + ex.getMessage());
+            aviso[0] = "Error inesperado al obtener el PDF.";
+        }
+        if (temporal != null && temporal.exists() && !temporal.delete()) {
+            LOG.log(Level.WARNING, "No se pudo borrar el PDF parcial: {0}", temporal);
         }
         return null;
     }

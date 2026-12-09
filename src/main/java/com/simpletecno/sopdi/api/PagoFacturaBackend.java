@@ -401,7 +401,7 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
             throw new SQLException("Asiento descuadrado");
         }
         insertarRegistro(conexion, "certificado_fel_infile", crearRegistro(
-                "Fecha", certificacion,
+                "FechaCertificacion", certificacion,
                 "Origen", resultado.optString("origen", ""),
                 "Descripcion", resultado.optString("descripcion", ""),
                 "Saldo", resultado.optJSONObject("control_emision") == null ? "" : resultado.getJSONObject("control_emision").optString("Saldo", ""),
