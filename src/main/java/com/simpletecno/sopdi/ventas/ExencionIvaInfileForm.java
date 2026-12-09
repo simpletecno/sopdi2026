@@ -8,7 +8,10 @@ import com.simpletecno.sopdi.utilerias.ValidarTokenForm;
 import com.simpletecno.sopdi.contabilidad.TransaccionesEspecialesView;
 import com.simpletecno.sopdi.extras.custom.SegmentedField;
 import com.simpletecno.sopdi.extras.custom.ToggleSwitch;
+import com.simpletecno.sopdi.extras.infile.CertificacionFel;
+import com.simpletecno.sopdi.extras.infile.CertificadoFelRepositorio;
 import com.simpletecno.sopdi.extras.infile.InfileClient;
+import com.simpletecno.sopdi.extras.infile.IntentoFel;
 import com.simpletecno.sopdi.extras.infile.Producto;
 import com.simpletecno.sopdi.extras.infile.Receptor;
 import com.vaadin.data.Item;
@@ -29,6 +32,7 @@ import java.io.File;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.text.DecimalFormat;
 import java.text.SimpleDateFormat;
@@ -67,6 +71,8 @@ public class ExencionIvaInfileForm extends Window {
     String correo = "";
     Date fechaDependienteEmision;
     File pdfFile = null;
+    long idRegistroFel = 0;
+    boolean usoFel = false;
 
     NumberField montoTxt;
     NumberField tasaCambioTxt;
@@ -914,8 +920,6 @@ public class ExencionIvaInfileForm extends Window {
             notif.setIcon(FontAwesome.CHECK);
             notif.show(Page.getCurrent());
 
-            insertarDocumentoElectronico(codigoPartida);
-
             if (mainUI.getNavigator().getCurrentView().getClass().getSimpleName().equals("TransaccionesEspecialesView")) {
                 ((TransaccionesEspecialesView) (mainUI.getNavigator().getCurrentView())).llenarTablaFactura(empresaId);
             } else if (mainUI.getNavigator().getCurrentView().getClass().getSimpleName().equals("IngresoDocumentosView")) {
@@ -960,111 +964,136 @@ public class ExencionIvaInfileForm extends Window {
 
 
 
+        // Monto que identifica este documento ante el bloqueo: el monto exento enviado a Infile.
+        final BigDecimal montoExento = BigDecimal.valueOf(montoTxt.getDoubleValueDoNotThrow()).setScale(2, RoundingMode.HALF_UP);
+        final String codigoPartidaDte = codigoPartida;
+        final String uuidFacturaDte = uuidField.getValue().toUpperCase().trim();
+        final String serieDte = serieTxt.getValue().toUpperCase().trim();
+        final String numeroDte = numeroTxt.getValue().toUpperCase().trim();
+        final Date fechaDte = fechaDt.getValue();
+        final Date fechaDependienteDte = fechaDependienteEmision;
+        final String monedaDte = monedaDocumento.trim().equals("QUETZALES")?"GTQ":"USD";
+        final double tasaCambioDte = tasaCambioTxt.getDoubleValueDoNotThrow();
+        final List<Producto> productosDte = productoList;
+
         infileClient = new InfileClient(((SopdiUI)mainUI).sessionInformation.getInfileEmisor());
-        return infileClient.generarDocumentoCIVA(
-                receptor,
-                codigoPartida,
-                productoList,
-                BigDecimal.valueOf(montoTxt.getDoubleValueDoNotThrow()),
+        IntentoFel intento = new IntentoFel(
+                empresaId,
+                "EXENCION_IVA",
                 "CIVA",
-                "",
-                uuidField.getValue().toUpperCase().trim(),
-                serieTxt.getValue().toUpperCase().trim(),
-                numeroTxt.getValue().toUpperCase().trim(),
-                fechaDt.getValue(),
-                fechaDependienteEmision,
-                monedaDocumento.trim().equals("QUETZALES")?"GTQ":"USD",
-                tasaCambioTxt.getDoubleValueDoNotThrow(),
-                ""
+                codigoPartidaDte,
+                nitProveedotTxt.getValue().replaceAll("-", ""),
+                montoExento,
+                uuidFacturaDte,
+                Integer.parseInt(((SopdiUI) mainUI).sessionInformation.getStrUserId()),
+                "INGRESADO"
         );
+
+        CertificacionFel.Resultado resultado;
+        try {
+            resultado = CertificacionFel.certificar(
+                    ((SopdiUI) mainUI).databaseProvider.getCurrentConnection(), intento, infileClient,
+                    c -> c.generarDocumentoCIVA(receptor, codigoPartidaDte, productosDte, montoExento, "CIVA", "",
+                            uuidFacturaDte, serieDte, numeroDte, fechaDte, fechaDependienteDte,
+                            monedaDte, tasaCambioDte, ""));
+        } catch (SQLException ex) {
+            Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "Error al registrar la certificación en Infile", ex);
+            Notification.show("Error al registrar la certificación en Infile: " + ex.getMessage(), Notification.Type.ERROR_MESSAGE);
+            return false;
+        }
+
+        switch (resultado.estado) {
+            case BLOQUEADA:
+                Notification.show("Hay un envío anterior a Infile con resultado desconocido (identificador "
+                        + resultado.identificadorBloqueante + "). No reintente; avise a contabilidad para verificarlo en Infile.",
+                        Notification.Type.ERROR_MESSAGE);
+                return false;
+            case RECHAZADA:
+                Notification.show("Infile rechazó el documento: " + infileClient.getDescripcionErrores(),
+                        Notification.Type.ERROR_MESSAGE);
+                return false;
+            case NO_ENVIADA:
+                Notification.show("No se pudo certificar el documento en Infile: " + infileClient.getUltimoError(),
+                        Notification.Type.WARNING_MESSAGE);
+                return false;
+            case INDETERMINADA:
+                Notification.show("No se pudo confirmar si Infile certificó el documento (identificador "
+                        + codigoPartidaDte + "). No reintente; avise a contabilidad.",
+                        Notification.Type.ERROR_MESSAGE);
+                return false;
+            default:
+                break;
+        }
+
+        if (!resultado.registrado) {
+            Notification.show("Documento CERTIFICADO pero no registrado; anote estos datos y avise. UUID: "
+                    + infileClient.getUUID() + ", serie: " + infileClient.getSerie()
+                    + ", número: " + infileClient.getNumero(), Notification.Type.ERROR_MESSAGE);
+            return false;
+        }
+
+        idRegistroFel = resultado.idRegistro;
+        return true;
     }
 
     public void insertTablaFactura() {
         if (datosValidos()) {
             Logger.getLogger(this.getClass().getName()).log(Level.INFO, "DATOS VALIDOS OK!");
 
-            codigoPartida = Utileria.nextCodigoPartida(
-                    ((SopdiUI) mainUI).databaseProvider.getCurrentConnection(),
-                    ((SopdiUI) mainUI).sessionInformation.getStrAccountingCompanyId(),
-                    fechaDt.getValue(),
-                    0
-            );
-
-            if (!((SopdiUI) UI.getCurrent()).sessionInformation.getStrAccountingCompanyFelUser().trim().isEmpty() && toggleSwitch.getValue()) {
-                Logger.getLogger(this.getClass().getName()).log(Level.INFO, "ES FEL!");
-                if (documentoCeritficaroInfile() && toggleSwitch.getValue()) {
-                    String serie = infileClient.getSerie();
-                    String numero = String.valueOf(infileClient.getNumero());
-                    numeroTxt.setValue(numero);
-                    serieTxt.setValue(serie);
-
-                    pdfFile = infileClient.obtenerDTEPdf(((SopdiUI) UI.getCurrent()).enviromentsVars.getDtePath() + serie + "_" + numero + ".pdf");
-
-                    Logger.getLogger(this.getClass().getName()).log(Level.INFO, "DOCUMENTO CERTIFICDADO FEL OK!");
-                    Notification.show("DOCUMENTO CERTIFICADO FEL OK!", Notification.Type.HUMANIZED_MESSAGE);
-                } else {
-                    Notification.show("ERROR AL CERTIFICAR DOCUMENTO CON FEL, NOTIFIQUE!", Notification.Type.ERROR_MESSAGE);
-                    Logger.getLogger(this.getClass().getName()).log(Level.WARNING, "ERROR AL CERTIFICAR DOCUMENTO CON FEL, VERIFIQUE!" + infileClient.getDescripcionErrores().toString());
-
-                    return;
-                }
-            }
-
-            updatePartidaTransaccion();
-        }
-    }
-
-
-    private void insertarDocumentoElectronico(String codigoPartida){
-
-        queryString =   "INSERT INTO certificado_fel_infile (";
-        queryString +=  "Fecha, Origen, Descripcion, Saldo, Creditos, AlertasInfile, AlertasSat, ";
-        queryString +=  "InformacionAdicional, UUID, Serie, Numero, JsonResponse, CodigoPartida, IdEmpresa, Estado) ";
-        queryString +=  "VALUES (";
-        queryString +=  "'" +Utileria.getFechaYYYYMMDDHHMMSS(infileClient.getFechaHoraCertificacion()) + "'";
-        queryString +=  ", '" + infileClient.getOrigen() + "'";
-        queryString +=  ", '" + infileClient.getDescripcion() + "'";
-        queryString +=  ", '" + infileClient.getSaldo() + "'";
-        queryString +=  ", '" + infileClient.getCreditos() + "'";
-        queryString +=  ", " + infileClient.getAlertasInfile();
-        queryString +=  ", " + infileClient.getAlertasSAT();
-        queryString +=  ", '" + infileClient.getInformacionAdicional() + "'";
-        queryString +=  ", '" + infileClient.getUUID() + "'";
-        queryString +=  ", '" + infileClient.getSerie() + "'";
-        queryString +=  ", '" + infileClient.getNumero() + "'";
-        queryString +=  ", '" + infileClient.getRespuesta() + "'";
-        queryString +=  ", '" + codigoPartida + "'";
-        queryString +=  ", '" + ((SopdiUI)mainUI).sessionInformation.getStrAccountingCompanyId() + "'";
-        queryString +=  ", 'INGRESADO')";
-
-//        Logger.getLogger(this.getClass().getName()).log(Level.INFO, "QUERY DOCUMENTO ELECTROCNICO : " + queryString);
-
-        try {
-
-            stQuery = ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection().createStatement();
-            stQuery.executeUpdate(queryString);
-
-            ((IngresoDocumentosView)(mainUI.getNavigator().getCurrentView())).llenarTablaFactura(empresaId, 0);
-
-            close();
-
-        } catch (Exception ex1) {
-            System.out.println("Error al insertar Documetno Electronico  : " + ex1.getMessage());
-            ex1.printStackTrace();
-            Notification notif = new Notification("HA OCURRIDO UN ERROR DE BASE DE DATOS : " + ex1.getMessage(),
-                    Notification.Type.HUMANIZED_MESSAGE);
-            notif.setDelayMsec(1500);
-            notif.setPosition(Position.MIDDLE_CENTER);
-            notif.setIcon(FontAwesome.WARNING);
-            notif.show(Page.getCurrent());
-
+            guardarBtn.setEnabled(false);
             try {
-                String[] emailsTo = {"alerta@simpletecno.com"};
-                MyEmailMessanger eMail = new MyEmailMessanger();
+                idRegistroFel = 0;
+                usoFel = false;
+                pdfFile = null;
 
-                eMail.postMail(emailsTo, "Error en SOPDI", "Error en base de datos :  " + this.getClass().getName() + " -->" + ex1.getMessage());
-            } catch (MessagingException ex2) {
-                Logger.getLogger(SopdiUI.class.getName()).log(Level.SEVERE, null, ex2);
+                codigoPartida = Utileria.nextCodigoPartida(
+                        ((SopdiUI) mainUI).databaseProvider.getCurrentConnection(),
+                        ((SopdiUI) mainUI).sessionInformation.getStrAccountingCompanyId(),
+                        fechaDt.getValue(),
+                        0
+                );
+
+                if (!((SopdiUI) UI.getCurrent()).sessionInformation.getStrAccountingCompanyFelUser().trim().isEmpty() && toggleSwitch.getValue()) {
+                    Logger.getLogger(this.getClass().getName()).log(Level.INFO, "ES FEL!");
+                    if (documentoCeritficaroInfile()) {
+                        usoFel = true;
+                        String serie = infileClient.getSerie();
+                        String numero = String.valueOf(infileClient.getNumero());
+                        numeroTxt.setValue(numero);
+                        serieTxt.setValue(serie);
+
+                        pdfFile = InfileClient.descargarPdf(infileClient.getUUID(),
+                                ((SopdiUI) UI.getCurrent()).enviromentsVars.getDtePath() + serie + "_" + numero + ".pdf");
+
+                        if (pdfFile == null) {
+                            Notification.show("No se pudo descargar el PDF; se puede volver a obtener desde la lista de facturas", Notification.Type.WARNING_MESSAGE);
+                            Logger.getLogger(this.getClass().getName()).log(Level.WARNING, "ERROR AL OBTENER PDF DEL DTE, VERIFIQUE! UUID " + infileClient.getUUID());
+                        }
+
+                        Logger.getLogger(this.getClass().getName()).log(Level.INFO, "DOCUMENTO CERTIFICDADO FEL OK!");
+                        Notification.show("DOCUMENTO CERTIFICADO FEL OK!", Notification.Type.HUMANIZED_MESSAGE);
+                    } else {
+                        Logger.getLogger(this.getClass().getName()).log(Level.INFO, "DOCUMENTO NO CERTIFICADO CON FEL, VERIFIQUE!");
+                        return;
+                    }
+                }
+
+                updatePartidaTransaccion();
+
+                if (usoFel) {
+                    // Hasta que updatePartidaTransaccion informe su resultado, se marca al volver de ella.
+                    try {
+                        CertificadoFelRepositorio.marcarContabilizado(
+                                ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection(), idRegistroFel);
+                    } catch (Exception ex) {
+                        Logger.getLogger(this.getClass().getName()).log(Level.SEVERE,
+                                "No se pudo marcar como contabilizado el registro FEL " + idRegistroFel + " (UUID " + infileClient.getUUID() + ")", ex);
+                        Notification.show("La contabilidad quedó registrada, pero no se pudo marcar el documento FEL como contabilizado (UUID "
+                                + infileClient.getUUID() + "); avise.", Notification.Type.WARNING_MESSAGE);
+                    }
+                }
+            } finally {
+                guardarBtn.setEnabled(true);
             }
         }
     }

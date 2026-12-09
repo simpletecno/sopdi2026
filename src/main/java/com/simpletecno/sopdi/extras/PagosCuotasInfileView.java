@@ -2,7 +2,10 @@ package com.simpletecno.sopdi.extras;
 
 import com.simpletecno.sopdi.SopdiUI;
 import com.simpletecno.sopdi.utilerias.Utileria;
+import com.simpletecno.sopdi.extras.infile.CertificacionFel;
+import com.simpletecno.sopdi.extras.infile.CertificadoFelRepositorio;
 import com.simpletecno.sopdi.extras.infile.InfileClient;
+import com.simpletecno.sopdi.extras.infile.IntentoFel;
 import com.simpletecno.sopdi.extras.infile.Producto;
 import com.simpletecno.sopdi.extras.infile.Receptor;
 import com.vaadin.data.util.IndexedContainer;
@@ -123,6 +126,7 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
     String codigoPartidaCuota;
 
     File pdfFile = null;
+    long idRegistroFel = 0;
 
     Boolean aplicaRetencionIva = false;
 
@@ -400,8 +404,10 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
         pagarBtn = new Button("Pagar Cuotas");
         pagarBtn.addClickListener(clickEvent -> {
             if(datosValidos(cuentaCbx)){
+                pagarBtn.setEnabled(false);
                 try {
                     pdfFile = null;
+                    idRegistroFel = 0;
                     generarDatosDePago();
 
                     if (pagarList == null || pagarList.isEmpty() || montoTotal <= 0) {
@@ -417,12 +423,12 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
 
                     if (documentoCeritficaroInfile(cuentaCbx)){
                         insertarPartidas(cuentaCbx);
-                    } else {
-                        Notification.show("No se pudo certificar el documento en Infile.", Notification.Type.ERROR_MESSAGE);
                     }
                 } catch (Exception ex) {
                     Logger.getLogger(getClass().getName()).log(Level.SEVERE, "Error al pagar cuotas", ex);
                     Notification.show("HA OCURRIDO UN ERROR AL PAGAR CUOTAS : " + ex.getMessage(), Notification.Type.ERROR_MESSAGE);
+                } finally {
+                    pagarBtn.setEnabled(true);
                 }
             }
             llenarCuotasPendientesGrid();
@@ -720,17 +726,65 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
             return false;
         }
 
+        final String tipoDte = exentoIva ? "RDON" : "FACT";
+        final List<Producto> productosDte = productoList;
+
         infileClient = new InfileClient(((SopdiUI)mainUI).sessionInformation.getInfileEmisor());
-        return infileClient.generarDocumentoBase(
-                receptor,
+        IntentoFel intento = new IntentoFel(
+                ((SopdiUI) mainUI).sessionInformation.getStrAccountingCompanyId(),
+                "PAGOS_CUOTAS",
+                tipoDte,
                 codigoPartidaCuota,
-                productoList,
-                exentoIva ?"RDON":"FACT",
-                "",
-                fechaDocumentoVenta,
-                "GTQ",
-                1.00
+                nitCuentaTxt.getValue().replaceAll("-", ""),
+                BigDecimal.valueOf(montoTotal).setScale(2, RoundingMode.HALF_UP),
+                null,
+                Integer.parseInt(((SopdiUI) mainUI).sessionInformation.getStrUserId()),
+                "INGRESADO"
         );
+
+        CertificacionFel.Resultado resultado;
+        try {
+            resultado = CertificacionFel.certificar(
+                    ((SopdiUI) mainUI).databaseProvider.getCurrentConnection(), intento, infileClient,
+                    c -> c.generarDocumentoBase(receptor, codigoPartidaCuota, productosDte, tipoDte,
+                            "", fechaDocumentoVenta, "GTQ", 1.00));
+        } catch (SQLException ex) {
+            notificarErrorBaseDatos("Error al registrar la certificación en Infile", ex);
+            return false;
+        }
+
+        switch (resultado.estado) {
+            case BLOQUEADA:
+                Notification.show("Hay un envío anterior a Infile con resultado desconocido (identificador "
+                        + resultado.identificadorBloqueante + "). No reintente; avise a contabilidad para verificarlo en Infile.",
+                        Notification.Type.ERROR_MESSAGE);
+                return false;
+            case RECHAZADA:
+                Notification.show("Infile rechazó el documento: " + infileClient.getDescripcionErrores(),
+                        Notification.Type.ERROR_MESSAGE);
+                return false;
+            case NO_ENVIADA:
+                Notification.show("No se pudo certificar el documento en Infile: " + infileClient.getUltimoError(),
+                        Notification.Type.WARNING_MESSAGE);
+                return false;
+            case INDETERMINADA:
+                Notification.show("No se pudo confirmar si Infile certificó el documento (identificador "
+                        + codigoPartidaCuota + "). No reintente; avise a contabilidad.",
+                        Notification.Type.ERROR_MESSAGE);
+                return false;
+            default:
+                break;
+        }
+
+        if (!resultado.registrado) {
+            Notification.show("Documento CERTIFICADO pero no registrado; anote estos datos y avise. UUID: "
+                    + infileClient.getUUID() + ", serie: " + infileClient.getSerie()
+                    + ", número: " + infileClient.getNumero(), Notification.Type.ERROR_MESSAGE);
+            return false;
+        }
+
+        idRegistroFel = resultado.idRegistro;
+        return true;
     }
 
     public void generarDatosDePago(){
@@ -911,14 +965,6 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
         insertarPartidasTransaccional(proveedorCbx);
     }
 
-    private void insertarDocumentoElectronico(String codigoPartida){
-        try {
-            insertarDocumentoElectronico(((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection(), codigoPartida);
-        } catch (Exception ex1) {
-            notificarErrorBaseDatos("Error al insertar Documento Electronico", ex1);
-        }
-    }
-
     private void updateCuota(){
         try {
             updateCuota(((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection());
@@ -931,13 +977,15 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
         Connection conn = null;
         boolean autoCommitOriginal = true;
         boolean transaccionIniciada = false;
+        boolean contabilizado = false;
 
         try {
             String tipoDocumento = esRegimenExento() ? "RECIBO CONTABLE VENTA" : "FACTURA VENTA";
-            pdfFile = infileClient.obtenerDTEPdf(((SopdiUI) UI.getCurrent()).enviromentsVars.getDtePath() + infileClient.getSerie() + "_" + infileClient.getNumero() + ".pdf");
+            pdfFile = InfileClient.descargarPdf(infileClient.getUUID(),
+                    ((SopdiUI) UI.getCurrent()).enviromentsVars.getDtePath() + infileClient.getSerie() + "_" + infileClient.getNumero() + ".pdf");
 
             if (pdfFile == null) {
-                throw new IllegalStateException("ERROR AL OBTENER PDF DEL DTE, NOTIFIQUE!");
+                Notification.show("No se pudo descargar el PDF; se puede volver a obtener desde la lista de facturas", Notification.Type.WARNING_MESSAGE);
             }
 
             conn = ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection();
@@ -959,10 +1007,10 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
             }
 
             insertarPartidasContables(conn, proveedorCbx, tipoDocumento, saldo, toMoney(saldoSobrante));
-            insertarDocumentoElectronico(conn, codigoPartidaCuota);
             updateCuota(conn);
 
             conn.commit();
+            contabilizado = true;
 
             Notification notif = new Notification(  tipoDocumento +" GENERADA EXITOSAMENTE.", Notification.Type.HUMANIZED_MESSAGE);
             notif.setDelayMsec(1500);
@@ -981,7 +1029,7 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
             }
             notificarErrorBaseDatos("Error al insertar pago de cuotas", ex1);
             if (infileClient != null && infileClient.getUUID() != null && !infileClient.getUUID().isEmpty()) {
-                Notification.show("DTE certificado en Infile. UUID: " + infileClient.getUUID() + ". Revise el registro local manualmente.", Notification.Type.WARNING_MESSAGE);
+                Notification.show("Documento certificado y registrado (UUID " + infileClient.getUUID() + "), pero la contabilidad falló; avise.", Notification.Type.ERROR_MESSAGE);
             }
         } finally {
             if (transaccionIniciada && conn != null) {
@@ -989,6 +1037,16 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
                     conn.setAutoCommit(autoCommitOriginal);
                 } catch (SQLException ex) {
                     Logger.getLogger(getClass().getName()).log(Level.SEVERE, "Error restaurando autocommit", ex);
+                }
+            }
+            if (contabilizado) {
+                try {
+                    CertificadoFelRepositorio.marcarContabilizado(conn, idRegistroFel);
+                } catch (SQLException ex) {
+                    Logger.getLogger(getClass().getName()).log(Level.SEVERE,
+                            "No se pudo marcar como contabilizado el registro FEL " + idRegistroFel + " (UUID " + infileClient.getUUID() + ")", ex);
+                    Notification.show("La contabilidad quedó registrada, pero no se pudo marcar el documento FEL como contabilizado (UUID "
+                            + infileClient.getUUID() + "); avise.", Notification.Type.WARNING_MESSAGE);
                 }
             }
         }
@@ -1177,32 +1235,6 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
             ps.setNull(i, Types.INTEGER);
         } else {
             ps.setObject(i, partida.idProducto);
-        }
-    }
-
-    private void insertarDocumentoElectronico(Connection conn, String codigoPartida) throws SQLException {
-        String sql = "INSERT INTO certificado_fel_infile (" +
-                "Fecha, Origen, Descripcion, Saldo, Creditos, AlertasInfile, AlertasSat, " +
-                "InformacionAdicional, UUID, Serie, Numero, JsonResponse, CodigoPartida, IdEmpresa, Estado) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-
-        try (PreparedStatement ps = conn.prepareStatement(sql)) {
-            setNullableString(ps, 1, fechaHoraString(infileClient.getFechaHoraEmision()));
-            ps.setString(2, infileClient.getOrigen());
-            ps.setString(3, infileClient.getDescripcion());
-            ps.setString(4, infileClient.getSaldo());
-            ps.setString(5, infileClient.getCreditos());
-            ps.setBoolean(6, infileClient.getAlertasInfile());
-            ps.setBoolean(7, infileClient.getAlertasSAT());
-            ps.setString(8, infileClient.getInformacionAdicional());
-            ps.setString(9, infileClient.getUUID());
-            ps.setString(10, infileClient.getSerie());
-            ps.setString(11, String.valueOf(infileClient.getNumero()));
-            ps.setString(12, infileClient.getRespuesta());
-            ps.setString(13, codigoPartida);
-            ps.setString(14, ((SopdiUI)mainUI).sessionInformation.getStrAccountingCompanyId());
-            ps.setString(15, "INGRESADO");
-            ps.executeUpdate();
         }
     }
 
