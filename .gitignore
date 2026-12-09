@@ -52,3 +52,6 @@ node_modules/
 
 # Git LFS attributes file (if you use git-lfs)
 .gitattributes
+
+# Prueba local de compra parcial de OC (no versionada)
+src/test/java/com/simpletecno/sopdi/compras/OrdenCompraParcialTest.java

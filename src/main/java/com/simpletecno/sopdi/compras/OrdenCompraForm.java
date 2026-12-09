@@ -43,7 +43,9 @@ import java.sql.Statement;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -138,6 +140,8 @@ public class OrdenCompraForm extends Window {
     private boolean ordenCerrada;
     private Window progresoCargaGrid;
     private int intervaloSondeoAnterior;
+    /** Tooltip de los renglones de compra parcial cuyo saldo pendiente comparten varias áreas. */
+    private final Map<Object, String> avisoSaldoCompartido = new HashMap<>();
 
     String empresaId = ((SopdiUI) UI.getCurrent()).sessionInformation.getStrAccountingCompanyId();
     String empresaNombre = ((SopdiUI) UI.getCurrent()).sessionInformation.getStrAccountingCompanyName();
@@ -536,6 +540,9 @@ public class OrdenCompraForm extends Window {
         idccGrid.getColumn(AREA_PROPERTY).setExpandRatio(1).setHidden(true).setHidable(true);
         idccGrid.getColumn(CANTIDAD_PROPERTY).setExpandRatio(1).setHidden(true).setHidable(true);
         idccGrid.getColumn(PRECIO_PROPERTY).setExpandRatio(1).setHidden(true).setHidable(true);
+        // El lápiz identifica las únicas columnas que el editor de compra parcial permite modificar.
+        idccGrid.getDefaultHeaderRow().getCell(CANTIDAD_PROPERTY).setHtml(FontAwesome.PENCIL.getHtml() + " Cantidad");
+        idccGrid.getDefaultHeaderRow().getCell(PRECIO_PROPERTY).setHtml(FontAwesome.PENCIL.getHtml() + " Precio");
         idccGrid.getColumn(VER_PLU_PROPERTY).setExpandRatio(1).setHidden(true).setHidable(true);
         idccGrid.getColumn(UNIDADES_PENDIENTES_PROPERTY).setMinimumWidth(150).setHidden(true);
         idccGrid.getColumn(IMPORTE_PENDIENTE_PROPERTY).setMinimumWidth(145).setHidden(true);
@@ -550,6 +557,12 @@ public class OrdenCompraForm extends Window {
                 return null;
             }
         });
+        idccGrid.setRowStyleGenerator((Grid.RowReference row) ->
+                esCompraParcial() && tieneNegativos(row.getItem()) ? "red" : null);
+        idccGrid.setCellDescriptionGenerator((Grid.CellReference cellReference) ->
+                IMPORTE_PENDIENTE_PROPERTY.equals(cellReference.getPropertyId())
+                        || UNIDADES_PENDIENTES_PROPERTY.equals(cellReference.getPropertyId())
+                        ? avisoSaldoCompartido.get(cellReference.getItemId()) : null);
         idccGrid.getColumn(VER_PLU_PROPERTY).setRenderer(new ButtonRenderer(e
                 -> {
             if(!idOrdenCompra.isEmpty()) {
@@ -670,7 +683,7 @@ public class OrdenCompraForm extends Window {
         guardarBtn.addClickListener(new Button.ClickListener() {
             @Override
             public void buttonClick(Button.ClickEvent event) {
-                guardarOrdenCompra();
+                advertirNegativosYGuardar();
             }
         });
 
@@ -863,6 +876,47 @@ public class OrdenCompraForm extends Window {
         return TipoOrdenCompra.usaDetalleCostos(tipoOrdenCompraCbx.getValue());
     }
 
+    /** Advierte, sin bloquear, cuando algún renglón seleccionado tiene pendiente o cantidad negativa. */
+    private void advertirNegativosYGuardar() {
+        // Con el editor abierto, guardarOrdenCompra() pide confirmar la edición primero.
+        if (esCompraParcial() && !idccGrid.isEditorActive()) {
+            long negativos = idccGrid.getSelectedRows().stream()
+                    .filter(itemId -> tieneNegativos(idccContainer.getRenglonSinFiltro(itemId)))
+                    .count();
+            if (negativos > 0) {
+                ConfirmDialog.show(UI.getCurrent(), "Confirme:",
+                        negativos + " renglón(es) seleccionado(s) tienen unidades pendientes, importe pendiente"
+                                + " o cantidad en negativo. ¿Desea guardar la orden de todos modos?",
+                        "SI", "NO", dialog -> {
+                            if (dialog.isConfirmed()) {
+                                guardarOrdenCompra();
+                            }
+                        });
+                return;
+            }
+        }
+        guardarOrdenCompra();
+    }
+
+    private static boolean tieneNegativos(Item item) {
+        return item != null && (esNegativo(item.getItemProperty(UNIDADES_PENDIENTES_PROPERTY).getValue())
+                || esNegativo(item.getItemProperty(IMPORTE_PENDIENTE_PROPERTY).getValue())
+                || esNegativo(item.getItemProperty(CANTIDAD_PROPERTY).getValue()));
+    }
+
+    // Las columnas guardan texto con formato ("Q-5.00", "1,234.50", "No disponible"): se conserva solo el número.
+    private static boolean esNegativo(Object valor) {
+        String numero = valor == null ? "" : valor.toString().replaceAll("[^0-9.-]", "");
+        if (numero.isEmpty() || "-".equals(numero)) {
+            return false;
+        }
+        try {
+            return new BigDecimal(numero).signum() < 0;
+        } catch (NumberFormatException ex) {
+            return false;
+        }
+    }
+
     private void actualizarComponentesPorTipo() {
         Object idTipo = tipoOrdenCompraCbx.getValue();
         if (idTipo == null) {
@@ -904,6 +958,9 @@ public class OrdenCompraForm extends Window {
             column.setEditable(CANTIDAD_PROPERTY.equals(column.getPropertyId())
                     || PRECIO_PROPERTY.equals(column.getPropertyId()));
         }
+        // "Aceptar" solo confirma el renglón; la orden se guarda con el botón Guardar.
+        idccGrid.setEditorSaveCaption("Aceptar");
+        idccGrid.setEditorCancelCaption("Cancelar");
         idccGrid.getEditorFieldGroup().addCommitHandler(new FieldGroup.CommitHandler() {
             private boolean cifrasModificadas;
 
@@ -1236,6 +1293,7 @@ public class OrdenCompraForm extends Window {
     /** Carga los importes de cada renglón y restaura la selección de los detalles guardados. */
     private void mostrarCompraParcial(List<OrdenCompraParcial.Renglon> renglones, String moneda) {
         List<Object> guardados = new ArrayList<>();
+        avisoSaldoCompartido.clear();
         String simbolo = "QUETZALES".equals(moneda) ? "Q" : "US$";
         for (OrdenCompraParcial.Renglon renglon : renglones) {
             Object itemId = idccContainer.addItem();
@@ -1252,12 +1310,14 @@ public class OrdenCompraForm extends Window {
             item.getItemProperty(PRECIO_PROPERTY).setValue(textoDecimal(renglon.precio));
             item.getItemProperty(TOTAL_PROPERTY).setValue(textoDecimal(renglon.total));
             item.getItemProperty(TOTALSF_PROPERTY).setValue(textoDecimal(renglon.total));
-            // DCA carece de área. La consulta asigna el saldo del rubro a un solo renglón.
-            if (renglon.muestraSaldo) {
-                item.getItemProperty(UNIDADES_PENDIENTES_PROPERTY).setValue(renglon.unidadesPendientes == null
-                        ? "No disponible" : textoDecimal(renglon.unidadesPendientes));
-                item.getItemProperty(IMPORTE_PENDIENTE_PROPERTY).setValue(renglon.importePendiente == null
-                        ? "No disponible" : simbolo + numberFormat.format(renglon.importePendiente));
+            // DCA carece de área: el saldo es del rubro y se repite en cada una de sus áreas.
+            item.getItemProperty(UNIDADES_PENDIENTES_PROPERTY).setValue(renglon.unidadesPendientes == null
+                    ? "No disponible" : textoDecimal(renglon.unidadesPendientes));
+            item.getItemProperty(IMPORTE_PENDIENTE_PROPERTY).setValue(renglon.importePendiente == null
+                    ? "No disponible" : simbolo + numberFormat.format(renglon.importePendiente));
+            if (renglon.renglonesRubro > 1) {
+                avisoSaldoCompartido.put(itemId, "Saldo del rubro (proyecto, centro de costo, IDEX y cuenta), compartido por "
+                        + renglon.renglonesRubro + " áreas. No se suma por área.");
             }
             if (renglon.idDetalle != null) {
                 guardados.add(itemId);
