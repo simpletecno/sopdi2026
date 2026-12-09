@@ -871,14 +871,14 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
         return true;
     }
 
+    /**
+     * La fecha del documento de venta puede caer en un mes distinto al de la boleta (regla de los 5 dias),
+     * por eso aqui solo se exige que su mes no este cerrado. La boleta ya se valido contra el primer mes
+     * abierto en datosValidos, y la fecha del documento siempre queda entre la fecha de la boleta y hoy.
+     */
     private boolean fechaDocumentoVentaValida() {
         if (((SopdiUI) UI.getCurrent()).esMesCerrado(empresa, Utileria.getFechaYYYYMMDD_1(fechaDocumentoVenta))) {
             Notification.show("La fecha de la Cuota no puede ser de un mes ya cerrado contablemente, revise!", Notification.Type.WARNING_MESSAGE);
-            fechaDt.focus();
-            return false;
-        }
-        if (!((SopdiUI) UI.getCurrent()).esPrimerMesAbierto(empresa, Utileria.getFechaYYYYMMDD_1(fechaDocumentoVenta))) {
-            Notification.show("El mes abierto a operaciones para la Cuota es : " + ((SopdiUI) UI.getCurrent()).primerMesAbierto(empresa), Notification.Type.WARNING_MESSAGE);
             fechaDt.focus();
             return false;
         }
@@ -1236,7 +1236,7 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
                 "AND IdNomenclatura = ? " +
                 "AND TipoDocumento in ('FACTURA VENTA', 'RECIBO CONTABLE VENTA') " +
                 "AND IdEmpresa = ? " +
-                "ORDER BY Fecha " +
+                "ORDER BY IdPartida DESC " + // ultima partida insertada: su Saldo ya trae aplicado el pago anterior
                 "LIMIT 1";
 
         try (PreparedStatement pstQuery = conn.prepareStatement(queryString)) {
