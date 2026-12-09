@@ -904,7 +904,7 @@ public class NotaCreditoVentaInfileForm extends Window {
             MyEmailMessanger eMail = new MyEmailMessanger();
 
             eMail.postMail(emailsTo, "Error en SOPDI", "Error en base de datos :  " + this.getClass().getName() + " -->" + ex1.getMessage());
-        } catch (MessagingException ex2) {
+        } catch (Exception ex2) { // tambien RuntimeException de postMail: no debe impedir cerrar la ventana
             Logger.getLogger(SopdiUI.class.getName()).log(Level.SEVERE, null, ex2);
         }
     }
@@ -1095,8 +1095,8 @@ public class NotaCreditoVentaInfileForm extends Window {
 
         switch (resultado.estado) {
             case BLOQUEADA:
-                Notification.show("Hay un envío anterior a Infile con resultado desconocido (identificador "
-                        + resultado.identificadorBloqueante + "). No reintente; avise a contabilidad para verificarlo en Infile.",
+                Notification.show("Hay un envío anterior a Infile pendiente de resolver (identificador "
+                        + resultado.identificadorBloqueante + "): resultado desconocido o contabilidad pendiente. No reintente; avise a contabilidad.",
                         Notification.Type.ERROR_MESSAGE);
                 return false;
             case RECHAZADA:
@@ -1104,7 +1104,8 @@ public class NotaCreditoVentaInfileForm extends Window {
                         Notification.Type.ERROR_MESSAGE);
                 return false;
             case NO_ENVIADA:
-                Notification.show("No se pudo certificar el documento en Infile: " + infileClient.getUltimoError(),
+                Notification.show("No se pudo certificar el documento en Infile: "
+                        + (infileClient.getUltimoError() != null ? infileClient.getUltimoError() : "motivo local (datos incompletos)"),
                         Notification.Type.WARNING_MESSAGE);
                 return false;
             case INDETERMINADA:

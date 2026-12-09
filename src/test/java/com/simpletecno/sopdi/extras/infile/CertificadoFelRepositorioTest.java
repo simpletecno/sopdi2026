@@ -236,4 +236,30 @@ public class CertificadoFelRepositorioTest {
             assertTrue(ex.getMessage().contains("999"));
         }
     }
+
+    @Test
+    public void ingresadoSinContabilizarBloquea() throws Exception {
+        enviarYResolver(intento("1", "INGRESADO", "112.00"), fixture(), 200, CertificacionResultado.Tipo.CERTIFICADA, null);
+        assertEquals("P0001", CertificadoFelRepositorio.bloqueante(cnx, intento("1", "INGRESADO", "112.00")));
+        // Lo mismo para una anulacion certificada sin contabilizar.
+        enviarYResolver(intento("1", "ANULADO", "50.00"), fixture(), 200, CertificacionResultado.Tipo.CERTIFICADA, null);
+        assertEquals("P0001", CertificadoFelRepositorio.bloqueante(cnx, intento("1", "ANULADO", "50.00")));
+    }
+
+    @Test
+    public void ingresadoContabilizadoNoBloquea() throws Exception {
+        long id = enviarYResolver(intento("1", "INGRESADO", "112.00"), fixture(), 200, CertificacionResultado.Tipo.CERTIFICADA, null);
+        CertificadoFelRepositorio.marcarContabilizado(cnx, id);
+        assertNull(CertificadoFelRepositorio.bloqueante(cnx, intento("1", "INGRESADO", "112.00")));
+    }
+
+    @Test
+    public void filaHistoricaSinPantallaNoBloquea() throws Exception {
+        try (Statement st = cnx.createStatement()) {
+            st.execute("INSERT INTO certificado_fel_infile (Estado, CodigoPartida, IdEmpresa, Pantalla, TipoDocumento,"
+                    + " NitReceptor, Monto, UuidReferencia, UUID)"
+                    + " VALUES ('INGRESADO', 'P0001', 1, NULL, 'FACT', '1234', 112.00, NULL, '" + JSON_OK_UUID + "')");
+        }
+        assertNull(CertificadoFelRepositorio.bloqueante(cnx, intento("1", "INGRESADO", "112.00")));
+    }
 }

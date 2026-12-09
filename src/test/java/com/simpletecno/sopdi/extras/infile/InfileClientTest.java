@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -34,6 +35,7 @@ public class InfileClientTest {
     private volatile String contentType = null;
     private volatile long longitudDeclarada = -1;
     private InfileClient cliente;
+    private Emisor emisor;
 
     @Rule
     public TemporaryFolder carpeta = new TemporaryFolder();
@@ -68,7 +70,7 @@ public class InfileClientTest {
         });
         server.start();
 
-        Emisor emisor = new Emisor();
+        emisor = new Emisor();
         emisor.setNit("1234567");
         emisor.setNombre("Emisor de prueba");
         emisor.setCorreo("emisor@example.com");
@@ -249,5 +251,41 @@ public class InfileClientTest {
         assertNotNull(r);
         assertEquals("NUEVO-PDF", new String(Files.readAllBytes(r.toPath()), StandardCharsets.UTF_8));
         assertEquals(1, carpeta.getRoot().list().length);
+    }
+
+    /** URL a un puerto local donde no escucha nadie. */
+    static String urlSinServidor() throws IOException {
+        int puerto;
+        try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            puerto = s.getLocalPort();
+        }
+        return "http://127.0.0.1:" + puerto + "/fel";
+    }
+
+    @Test
+    public void conexionRechazadaEsNoEnviada() throws IOException {
+        cliente = new InfileClient(emisor, urlSinServidor());
+        assertFalse(enviar());
+        assertEquals(CertificacionResultado.Tipo.LOCAL, cliente.getUltimoResultado().tipo);
+        assertNotNull(cliente.getUltimoError());
+    }
+
+    @Test
+    public void anulacionConConexionRechazadaEsNoEnviada() throws IOException {
+        cliente = new InfileClient(emisor, urlSinServidor());
+        Date ahora = new Date();
+        assertFalse(cliente.generarAnulacion("3f2b8c1e-5d4a-4e7b-9a60-1c2d3e4f5a6b", "CF", "id-2", "Error", ahora, ahora));
+        assertEquals(CertificacionResultado.Tipo.LOCAL, cliente.getUltimoResultado().tipo);
+        assertNotNull(cliente.getUltimoError());
+    }
+
+    @Test
+    public void rutaNulaDevuelveNull() {
+        contentType = "application/pdf";
+        cuerpo = new byte[10];
+        assertNull(InfileClient.descargarPdf("uuid-1", null, urlPdf()));
+        assertNull(InfileClient.descargarPdf("uuid-1", "", urlPdf()));
+        assertNull(InfileClient.descargarPdf(null, new File(carpeta.getRoot(), "doc.pdf").getPath(), urlPdf()));
+        assertEquals(0, peticiones.get());
     }
 }

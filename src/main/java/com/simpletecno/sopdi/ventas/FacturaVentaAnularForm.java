@@ -281,8 +281,8 @@ public class FacturaVentaAnularForm extends Window {
 
         switch (resultado.estado) {
             case BLOQUEADA:
-                Notification.show("Hay un envío anterior a Infile con resultado desconocido (identificador "
-                        + resultado.identificadorBloqueante + "). No reintente; avise a contabilidad para verificarlo en Infile.",
+                Notification.show("Hay un envío anterior a Infile pendiente de resolver (identificador "
+                        + resultado.identificadorBloqueante + "): resultado desconocido o contabilidad pendiente. No reintente; avise a contabilidad.",
                         Notification.Type.ERROR_MESSAGE);
                 return;
             case RECHAZADA:
@@ -291,7 +291,8 @@ public class FacturaVentaAnularForm extends Window {
                         Notification.Type.ERROR_MESSAGE);
                 return;
             case NO_ENVIADA:
-                Notification.show("No se pudo certificar la anulación en Infile: " + infileClient.getUltimoError(),
+                Notification.show("No se pudo certificar la anulación en Infile: "
+                        + (infileClient.getUltimoError() != null ? infileClient.getUltimoError() : "motivo local (datos incompletos)"),
                         Notification.Type.WARNING_MESSAGE);
                 return;
             case INDETERMINADA:
@@ -369,7 +370,8 @@ public class FacturaVentaAnularForm extends Window {
         }
 
         // El PDF del documento anulado reemplaza al anterior en la misma ruta.
-        File pdfAnulado = InfileClient.descargarPdf(uuidAnulado, archivoNombre);
+        File pdfAnulado = (archivoNombre == null || archivoNombre.isEmpty()) ? null
+                : InfileClient.descargarPdf(uuidAnulado, archivoNombre);
         if (pdfAnulado == null) {
             Logger.getLogger(this.getClass().getName()).log(Level.WARNING, "ERROR AL OBTENER PDF DE LA ANULACION, VERIFIQUE! UUID " + uuidAnulado);
             Notification.show("No se pudo descargar el PDF; se puede volver a obtener desde la lista de facturas", Notification.Type.WARNING_MESSAGE);

@@ -18,11 +18,18 @@ public final class CertificadoFelRepositorio {
     private CertificadoFelRepositorio() {
     }
 
-    /** CodigoPartida de un envio ENVIANDO/INDETERMINADA del mismo documento, o null si no hay. */
+    /**
+     * CodigoPartida de un envio del mismo documento que impide reenviarlo, o null si no hay: ENVIANDO/INDETERMINADA,
+     * o certificado (INGRESADO/ANULADO) desde una pantalla y todavia sin contabilizar. Este ultimo caso tambien
+     * bloquea un documento distinto con la misma empresa, tipo, NIT, monto y referencia hasta que se resuelva la
+     * contabilidad pendiente (costo aceptado). Las filas sin Pantalla (historicas o de la API) no bloquean.
+     */
     public static String bloqueante(Connection cnx, IntentoFel i) throws SQLException {
         // Comparacion NULL-segura (equivale a <=>), portable a H2 de las pruebas.
         String sql = "SELECT CodigoPartida FROM certificado_fel_infile"
-                + " WHERE IdEmpresa = ? AND Estado IN ('ENVIANDO','INDETERMINADA') AND TipoDocumento = ?"
+                + " WHERE IdEmpresa = ? AND (Estado IN ('ENVIANDO','INDETERMINADA')"
+                + " OR (Estado IN ('INGRESADO','ANULADO') AND ContabilizadoEn IS NULL AND Pantalla IS NOT NULL))"
+                + " AND TipoDocumento = ?"
                 + " AND NitReceptor " + (i.nitReceptor == null ? "IS NULL" : "= ?") + " AND Monto = ?"
                 + " AND UuidReferencia " + (i.uuidReferencia == null ? "IS NULL" : "= ?") + " LIMIT 1";
         try (PreparedStatement ps = cnx.prepareStatement(sql)) {

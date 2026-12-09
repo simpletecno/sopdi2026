@@ -57,9 +57,10 @@ public final class CertificacionFel {
      * {@code GET_LOCK} de MariaDB con clave empresa + tipo + NIT + monto + referencia alrededor de la revision y
      * el registro, o un {@code SELECT ... FOR UPDATE} en una transaccion corta que incluya el {@code INSERT}.
      *
-     * <p>El bloqueo solo considera filas {@code ENVIANDO} o {@code INDETERMINADA}; <b>no</b> considera
-     * documentos ya certificados ({@code INGRESADO}). Cada pantalla tiene que conservar su propia revision de
-     * "ya certificado" antes de llamar a este metodo.
+     * <p>El bloqueo considera filas {@code ENVIANDO} o {@code INDETERMINADA} y documentos certificados desde una
+     * pantalla ({@code INGRESADO}/{@code ANULADO}) cuya contabilidad sigue pendiente ({@code ContabilizadoEn} nulo);
+     * <b>no</b> considera documentos certificados y ya contabilizados. Cada pantalla tiene que conservar su propia
+     * revision de "ya certificado" antes de llamar a este metodo.
      */
     public static Resultado certificar(Connection cnx, IntentoFel intento, InfileClient cliente, EnvioFel envio)
             throws SQLException {

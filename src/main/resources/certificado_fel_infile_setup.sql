@@ -2,19 +2,31 @@
 --
 -- CUANDO Y COMO APLICAR
 --   * Correr con el cliente de linea de comandos `mysql`/`mariadb` (se detiene en el primer error),
---     NO con un cliente grafico que siga despues de un error.
---   * Procedimiento, en LAS DOS bases (`sopdi` y la de `sopdi_fundamex`), una por una:
---       1) Respaldo:
+--     NO con un cliente grafico que siga despues de un error. Usar
+--       mariadb --default-character-set=utf8mb4 ...
+--     (los COMMENT llevan acentos). Este archivo debe seguir guardado en UTF-8.
+--   * VENTANA: fuera de horario, con los usuarios de FEL fuera del sistema (sin facturacion).
+--     NADIE puede certificar (pantallas ni API) entre la migracion y la recarga de las clases nuevas:
+--       - clases viejas + tabla migrada: la pantalla certifica en Infile y luego falla con
+--         "Unknown column 'Fecha'": el DTE queda en la SAT sin nada en SOPDI;
+--       - clases nuevas + tabla sin migrar: las pantallas fallan antes de enviar (nada se certifica),
+--         pero la API certifica y luego falla su INSERT.
+--   * Orden, sin pausas entre los pasos 3 y 4:
+--       1) Respaldo de la tabla en LAS DOS bases (`sopdi` y la de `sopdi_fundamex`):
 --            CREATE TABLE certificado_fel_infile_bak_20261207 AS SELECT * FROM certificado_fel_infile;
---       2) Correr SOLO el SELECT de revision (Parte 2, "Paso previo") y revisar el resultado
---          (quedarian_null y fecha_no_parseable) antes de seguir.
---       3) Correr el bloque de migracion (ALTER + los dos UPDATE).
---       4) Verificacion: repetir el SELECT de revision no aplica (ya no existe Fecha); verificar con
+--       2) Paso previo (solo lectura) en las dos bases: los SELECT y el SHOW CREATE TABLE del
+--          inicio de la Parte 2. Revisar quedarian_null y fecha_no_parseable, y comparar los
+--          conteos por Estado y la definicion de la tabla entre las dos bases antes de seguir.
+--       3) Migrar LAS DOS bases, una por una (ALTER + los dos UPDATE de la Parte 2).
+--       4) INMEDIATAMENTE desplegar las clases (`mvn compile` + `deploy-classes`), que recarga
+--          `sopdi` y `sopdi_fundamex` juntas. La Fase 2 va completa (las cinco pantallas y la API).
+--          OJO: `deploy-classes` copia TODO target/classes, asi que cualquier otro cambio sin
+--          commit del arbol de trabajo (p. ej. compras/OrdenCompraForm, OrdenCompraParcial) se
+--          despliega tambien. Confirmar con `git status` antes de desplegar.
+--       5) Verificacion: repetir el SELECT de revision no aplica (ya no existe Fecha); verificar con
 --            SELECT COUNT(*) total, SUM(FechaCertificacion IS NULL) sin_fecha,
 --                   SUM(ContabilizadoEn IS NULL) sin_contabilizar FROM certificado_fel_infile;
 --            SHOW FULL COLUMNS FROM certificado_fel_infile;
---   * Aplicar en la MISMA ventana en que se despliegan las clases de la Fase 2 (Tareas 4-10A):
---     el renombre Fecha -> FechaCertificacion rompe a los escritores viejos.
 --   * La Parte 2 se corre UNA SOLA VEZ por base. Los UPDATE solo tocan filas con Pantalla IS NULL
 --     (historicas), asi que un reintento accidental no pisa filas del flujo nuevo. La Parte 1 es
 --     IF NOT EXISTS y no hace nada en una base que ya tiene la tabla.
@@ -53,6 +65,9 @@ SELECT COUNT(*) AS total,
        SUM(NOT JSON_VALID(JsonResponse) OR JSON_VALUE(JsonResponse, '$.fecha') IS NULL) AS quedarian_null,
        SUM(JSON_VALUE(JsonResponse,'$.fecha') IS NOT NULL AND STR_TO_DATE(LEFT(JSON_VALUE(JsonResponse,'$.fecha'),19),'%Y-%m-%dT%H:%i:%s') IS NULL) AS fecha_no_parseable
 FROM certificado_fel_infile;
+SELECT Estado, COUNT(*) FROM certificado_fel_infile GROUP BY Estado;
+-- Comparar entre las dos bases (deben coincidir salvo AUTO_INCREMENT):
+SHOW CREATE TABLE certificado_fel_infile;
 
 -- Paso de migracion
 ALTER TABLE certificado_fel_infile
@@ -160,6 +175,8 @@ UPDATE IGNORE certificado_fel_infile
 -- Toda consulta de "documentos validos" sobre esta tabla debe filtrar asi.
 -- Contabilidad pendiente = Estado IN ('INGRESADO','ANULADO') AND ContabilizadoEn IS NULL
 --                          AND Pantalla IS NOT NULL.
+-- Un envio ENVIANDO/INDETERMINADA o con contabilidad pendiente bloquea un nuevo envio con la misma
+-- empresa + TipoDocumento + NitReceptor + Monto + UuidReferencia (CertificadoFelRepositorio.bloqueante).
 
 -- =====================================================================
 -- REVERSION (NO se ejecuta por defecto; solo si hay que volver a las clases anteriores)

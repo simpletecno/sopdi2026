@@ -127,6 +127,8 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
 
     File pdfFile = null;
     long idRegistroFel = 0;
+    /** true si se certifico un documento cuya contabilidad fallo: el boton de pago queda deshabilitado. */
+    boolean contabilidadFelPendiente = false;
 
     Boolean aplicaRetencionIva = false;
 
@@ -428,7 +430,8 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
                     Logger.getLogger(getClass().getName()).log(Level.SEVERE, "Error al pagar cuotas", ex);
                     Notification.show("HA OCURRIDO UN ERROR AL PAGAR CUOTAS : " + ex.getMessage(), Notification.Type.ERROR_MESSAGE);
                 } finally {
-                    pagarBtn.setEnabled(true);
+                    // Tras un documento certificado sin contabilizar no se permite otro pago (evita un segundo DTE).
+                    pagarBtn.setEnabled(!contabilidadFelPendiente);
                 }
             }
             llenarCuotasPendientesGrid();
@@ -755,8 +758,8 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
 
         switch (resultado.estado) {
             case BLOQUEADA:
-                Notification.show("Hay un envío anterior a Infile con resultado desconocido (identificador "
-                        + resultado.identificadorBloqueante + "). No reintente; avise a contabilidad para verificarlo en Infile.",
+                Notification.show("Hay un envío anterior a Infile pendiente de resolver (identificador "
+                        + resultado.identificadorBloqueante + "): resultado desconocido o contabilidad pendiente. No reintente; avise a contabilidad.",
                         Notification.Type.ERROR_MESSAGE);
                 return false;
             case RECHAZADA:
@@ -764,7 +767,8 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
                         Notification.Type.ERROR_MESSAGE);
                 return false;
             case NO_ENVIADA:
-                Notification.show("No se pudo certificar el documento en Infile: " + infileClient.getUltimoError(),
+                Notification.show("No se pudo certificar el documento en Infile: "
+                        + (infileClient.getUltimoError() != null ? infileClient.getUltimoError() : "motivo local (datos incompletos)"),
                         Notification.Type.WARNING_MESSAGE);
                 return false;
             case INDETERMINADA:
@@ -1029,7 +1033,9 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
             }
             notificarErrorBaseDatos("Error al insertar pago de cuotas", ex1);
             if (infileClient != null && infileClient.getUUID() != null && !infileClient.getUUID().isEmpty()) {
-                Notification.show("Documento certificado y registrado (UUID " + infileClient.getUUID() + "), pero la contabilidad falló; avise.", Notification.Type.ERROR_MESSAGE);
+                contabilidadFelPendiente = true;
+                Notification.show("Documento certificado y registrado (UUID " + infileClient.getUUID() + "), pero la contabilidad falló; no reintente el pago, avise.", Notification.Type.ERROR_MESSAGE);
+                resetValoresBoleta();
             }
         } finally {
             if (transaccionIniciada && conn != null) {

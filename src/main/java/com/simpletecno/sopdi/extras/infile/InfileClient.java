@@ -254,6 +254,8 @@ public class InfileClient {
             ultimoXml = xmlContent;
             Logger.getLogger(getClass().getName()).fine("Documento FEL preparado");
 
+            // Conectar antes: un fallo de DNS, conexion rechazada o timeout de conexion no llego a Infile.
+            conn.connect();
             // A partir de aquí un fallo puede ocultar una certificación remota.
             envioIniciado = true;
             try (OutputStream os = conn.getOutputStream()) {
@@ -554,6 +556,8 @@ public class InfileClient {
 
             ultimoXml = xml.toString();
 
+            // Conectar antes: un fallo de DNS, conexion rechazada o timeout de conexion no llego a Infile.
+            conn.connect();
             envioIniciado = true;
             try (OutputStream os = conn.getOutputStream()) {
                 byte[] input = xml.toString().getBytes(StandardCharsets.UTF_8);
@@ -612,6 +616,11 @@ public class InfileClient {
 
     /** aviso[0] recibe el mensaje para el usuario cuando falla (lo muestran los metodos con UI). */
     private static File descargar(String uuid, String rutaDestino, String urlBase, int readTimeoutMs, String[] aviso) {
+        if (rutaDestino == null || rutaDestino.isEmpty() || uuid == null || uuid.isEmpty()) {
+            LOG.log(Level.SEVERE, "No se descarga el PDF: falta la ruta de destino o el UUID.");
+            aviso[0] = "No se pudo obtener el PDF de la factura.";
+            return null;
+        }
         File pdfFile = new File(rutaDestino);
         File temporal = null;
         try {

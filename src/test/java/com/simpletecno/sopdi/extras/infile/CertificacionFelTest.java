@@ -101,6 +101,17 @@ public class CertificacionFelTest {
         return new InfileClient(emisor, "http://127.0.0.1:" + server.getAddress().getPort() + "/fel");
     }
 
+    private InfileClient cliente(String url) {
+        Emisor emisor = new Emisor();
+        emisor.setNit("1234567");
+        emisor.setUsuarioApi("usuario-api");
+        emisor.setLlaveApi("llave-api");
+        emisor.setUsuarioFirma("usuario-firma");
+        emisor.setLlaveFirma("llave-firma");
+        emisor.setDireccion(new Direccion("Ciudad", "01001", "Guatemala", "Guatemala", "GT"));
+        return new InfileClient(emisor, url);
+    }
+
     private static String fixture() throws IOException {
         return new String(Files.readAllBytes(Paths.get("src/test/resources/infile/fact-certificada.json")), StandardCharsets.UTF_8);
     }
@@ -271,5 +282,19 @@ public class CertificacionFelTest {
         assertEquals(0, peticiones.get());
         cnx.setAutoCommit(true);
         assertEquals(0, contarFilas());
+    }
+
+    @Test
+    public void conexionRechazadaQuedaNoEnviadaYNoBloquea() throws Exception {
+        CertificacionFel.Resultado r1 = CertificacionFel.certificar(cnx, intento("P0001"),
+                cliente(InfileClientTest.urlSinServidor()), CertificacionFelTest::factura);
+        assertEquals(CertificacionFel.Estado.NO_ENVIADA, r1.estado);
+        assertTrue(r1.registrado);
+        assertEquals("NO_ENVIADA", estadoFila(r1.idRegistro));
+
+        responde(200, fixture());
+        CertificacionFel.Resultado r2 = CertificacionFel.certificar(cnx, intento("P0002"), cliente(), CertificacionFelTest::factura);
+        assertEquals(CertificacionFel.Estado.CERTIFICADA, r2.estado);
+        assertEquals(1, peticiones.get());
     }
 }
