@@ -45,6 +45,7 @@ public class IsrRetenidoPorDeclararForm extends Window {
     public IndexedContainer isrRetenidoContainer = new IndexedContainer();
 
     static final String CODIGO_PROPERTY = "CODIGOCC";
+    static final String PERIODO_PROPERTY = "PERIODO";
     static final String NO_DOCUMENTO_PROPERTY = "DOCUMENTO";
     static final String TIPO_DOCUMENTO_PROPERTY = "TIPO_DOCUMENTO";
     static final String PROVEEDOR_PROPERTY = "PROVEEDOR";
@@ -124,6 +125,7 @@ public class IsrRetenidoPorDeclararForm extends Window {
         facturasYPartidasLayout.setSpacing(true);
 
         isrRetenidoContainer.addContainerProperty(CODIGO_PROPERTY, String.class, null);
+        isrRetenidoContainer.addContainerProperty(PERIODO_PROPERTY, String.class, null);
         isrRetenidoContainer.addContainerProperty(FECHA_PROPERTY, String.class, null);
         isrRetenidoContainer.addContainerProperty(NO_DOCUMENTO_PROPERTY, String.class, null);
         isrRetenidoContainer.addContainerProperty(TIPO_DOCUMENTO_PROPERTY, String.class, null);
@@ -311,57 +313,44 @@ public class IsrRetenidoPorDeclararForm extends Window {
         try {
             stQuery = ((SopdiUI) mainUI).databaseProvider.getCurrentConnection().createStatement();
 
-            queryString = "SELECT CodigoCC, IdNomenclatura, Fecha, SerieDocumento, NumeroDocumento, NombreProveedor, TipoDocumento ";
+            // Una fila por CodigoCC y por mes: en planilla el CodigoCC es fijo por empleado,
+            // así que cada planilla agrega otra línea con el mismo CodigoCC. El saldo de cada
+            // fila es solo el de ese mes; los pagos con formulario se controlan con PagadoIVA.
+            queryString = "SELECT CodigoCC, IdNomenclatura, Extract(YEAR_MONTH FROM Fecha) Periodo, ";
+            queryString += " MAX(Fecha) Fecha, MAX(NumeroDocumento) NumeroDocumento, MAX(NombreProveedor) NombreProveedor, MAX(TipoDocumento) TipoDocumento, ";
+            queryString += " ROUND(SUM(HaberQuetzales) - SUM(DebeQuetzales), 2) Saldo ";
             queryString += " FROM contabilidad_partida " + " ";
             queryString += " WHERE  IdEmpresa = " + empresaId;
             queryString += " AND Extract(YEAR_MONTH FROM Fecha) >= 202001 ";
             queryString += " AND Fecha <= '" + Utileria.getFechaYYYYMMDD_1(finDt.getValue())  + "' ";
             queryString += " AND IdNomenclatura = " + ((SopdiUI) UI.getCurrent()).cuentasContablesDefault.getIsrRetenidoPorPagar() + " ";
-            queryString += " AND HABER > 0 "; // solo las lineas cuenta por PAGAR
 //            queryString += " AND TipoDocumento IN ('CONSTANCIA ISR COMPRA')";
+            queryString += " AND TipoDocumento <> 'FORMULARIO ISR RETENIDO' ";
             queryString += " AND Estatus <> 'ANULADO' ";
             queryString += " AND PagadoIVA = 'NO' ";
-            queryString += " ORDER BY Fecha ";
+            queryString += " GROUP BY CodigoCC, IdNomenclatura, Periodo ";
+            queryString += " HAVING Saldo > 0 ";
+            queryString += " ORDER BY Periodo, Fecha ";
 
 //System.out.println(queryString);
 
             rsRecords = stQuery.executeQuery(queryString);
 
-            if (rsRecords.next()) {
+            while (rsRecords.next()) {
+                double isrSaldo = rsRecords.getDouble("Saldo");
+                String periodo = rsRecords.getString("Periodo");
 
-                stQuery1 = ((SopdiUI) mainUI).databaseProvider.getCurrentConnection().createStatement();
-
-                do {
-
-                    queryString = "SELECT ";
-                    queryString += " SUM(DEBE) TOTALDEBE, SUM(DEBEQuetzales) TOTALDEBEQ, SUM(HABER) TOTALHABER, SUM(HABERQuetzales) TOTALHABERQ ";
-                    queryString += " FROM contabilidad_partida ";
-                    queryString += " WHERE IdEmpresa = " + empresaId;
-                    queryString += " AND Fecha <= '" + Utileria.getFechaYYYYMMDD_1(finDt.getValue())  + "' ";
-                    queryString += " AND CodigoCC = '" + rsRecords.getString("CodigoCC") + "' ";
-                    queryString += " AND contabilidad_partida.IdNomenclatura = " + rsRecords.getString("IdNomenclatura") + " ";
-                    queryString += " AND Estatus <> 'ANULADO'";
-
-                    rsRecords1 = stQuery1.executeQuery(queryString);
-
-                    if (rsRecords1.next()) {
-
-                        double isrSaldo = (rsRecords1.getDouble("TOTALHABERQ") - rsRecords1.getDouble("TOTALDEBEQ"));
-                        if (isrSaldo > 0.00) {
-
-                            Object itemId = isrRetenidoContainer.addItem();
-                            isrRetenidoContainer.getContainerProperty(itemId, CODIGO_PROPERTY).setValue(rsRecords.getString("CodigoCC"));
-                            isrRetenidoContainer.getContainerProperty(itemId, FECHA_PROPERTY).setValue(Utileria.getFechaDDMMYYYY(rsRecords.getDate("Fecha")));
-                            isrRetenidoContainer.getContainerProperty(itemId, TIPO_DOCUMENTO_PROPERTY).setValue(rsRecords.getString("TipoDocumento"));
-                            isrRetenidoContainer.getContainerProperty(itemId, NO_DOCUMENTO_PROPERTY).setValue(rsRecords.getString("NumeroDocumento"));
-                            isrRetenidoContainer.getContainerProperty(itemId, PROVEEDOR_PROPERTY).setValue(rsRecords.getString("NombreProveedor"));
-                            isrRetenidoContainer.getContainerProperty(itemId, MONTO_PROPERTY).setValue(numberFormat.format(isrSaldo));
-                            isrRetenidoContainer.getContainerProperty(itemId, MONTOSF_PROPERTY).setValue(numberFormat2.format(isrSaldo));
-                            isrRetenidoDetailGrid.select(itemId);
-                            totalISRPorPagar += isrSaldo;
-                        }
-                    }
-                } while (rsRecords.next()) ;
+                Object itemId = isrRetenidoContainer.addItem();
+                isrRetenidoContainer.getContainerProperty(itemId, CODIGO_PROPERTY).setValue(rsRecords.getString("CodigoCC"));
+                isrRetenidoContainer.getContainerProperty(itemId, PERIODO_PROPERTY).setValue(periodo.substring(0, 4) + "-" + periodo.substring(4));
+                isrRetenidoContainer.getContainerProperty(itemId, FECHA_PROPERTY).setValue(Utileria.getFechaDDMMYYYY(rsRecords.getDate("Fecha")));
+                isrRetenidoContainer.getContainerProperty(itemId, TIPO_DOCUMENTO_PROPERTY).setValue(rsRecords.getString("TipoDocumento"));
+                isrRetenidoContainer.getContainerProperty(itemId, NO_DOCUMENTO_PROPERTY).setValue(rsRecords.getString("NumeroDocumento"));
+                isrRetenidoContainer.getContainerProperty(itemId, PROVEEDOR_PROPERTY).setValue(rsRecords.getString("NombreProveedor"));
+                isrRetenidoContainer.getContainerProperty(itemId, MONTO_PROPERTY).setValue(numberFormat.format(isrSaldo));
+                isrRetenidoContainer.getContainerProperty(itemId, MONTOSF_PROPERTY).setValue(numberFormat2.format(isrSaldo));
+                isrRetenidoDetailGrid.select(itemId);
+                totalISRPorPagar += isrSaldo;
             }
             isrRetenidoFooter.getCell(MONTO_PROPERTY).setText(numberFormat.format(totalISRPorPagar));
 
@@ -642,13 +631,17 @@ public class IsrRetenidoPorDeclararForm extends Window {
 
             if(isrRetenidoContainer.size() > 0) {
 
-                queryString = " UPDATE contabilidad_partida SET PagadoIVA = 'SI' WHERE CODIGOCC IN ( ";
+                // Marcar como pagado solo el mes de cada fila seleccionada, no todos los meses del CodigoCC
+                queryString = " UPDATE contabilidad_partida SET PagadoIVA = 'SI' WHERE ( ";
                 for (Object itemId : isrRetenidoContainer.getItemIds()) {
                     if (isrRetenidoDetailGrid.isSelected(itemId)) {
-                        queryString += "'" + isrRetenidoContainer.getContainerProperty(itemId, CODIGO_PROPERTY).getValue().toString() + "',";
+                        queryString += "(CODIGOCC = '" + isrRetenidoContainer.getContainerProperty(itemId, CODIGO_PROPERTY).getValue().toString() + "'";
+                        queryString += " AND Extract(YEAR_MONTH FROM Fecha) = " + isrRetenidoContainer.getContainerProperty(itemId, PERIODO_PROPERTY).getValue().toString().replace("-", "") + ") OR ";
                     }
                 }
-                queryString = queryString.substring(0, queryString.length() - 1) + ")";
+                queryString = queryString.substring(0, queryString.length() - 4) + ")";
+                queryString += " AND IdEmpresa = " + empresaId;
+                queryString += " AND TipoDocumento <> 'FORMULARIO ISR RETENIDO'";
                 queryString += " AND IdNomenclatura = " + ((SopdiUI) UI.getCurrent()).cuentasContablesDefault.getIsrRetenidoPorPagar();
                 queryString += " AND Fecha <= '" + Utileria.getFechaYYYYMMDD_1(finDt.getValue())  + "'";
                 stQuery.executeUpdate(queryString);
