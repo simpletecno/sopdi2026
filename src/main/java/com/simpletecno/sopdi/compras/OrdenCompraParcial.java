@@ -12,9 +12,12 @@ import java.util.List;
 final class OrdenCompraParcial {
 
     private static final String CONSULTA = String.join("\n",
+            // Cada cifra se convierte a DECIMAL antes de sumar: si la columna es DOUBLE, la suma
+            // acumularía errores binarios (p. ej. 9.810000000000002) y dejaría saldos residuales.
             "WITH costos AS (",
             "    SELECT IdEmpresa, IdProveedor, IdProject, IDCC, IDEX, NoCuenta, Moneda,",
-            "           IdArea, Descripcion, Cantidad, Total",
+            "           IdArea, Descripcion, CAST(Cantidad AS DECIMAL(20,6)) AS Cantidad,",
+            "           CAST(Total AS DECIMAL(20,2)) AS Total",
             "    FROM DetalleItemsCostos",
             "    WHERE IdEmpresa = ? AND IdProveedor = ? AND Moneda = ? AND Tipo IN ('INTINI', 'DOCA')",
             // Agregar DIC y DCA por separado evita multiplicar importes cuando el rubro tiene varias filas en cada tabla.
@@ -27,8 +30,8 @@ final class OrdenCompraParcial {
             "    GROUP BY IdEmpresa, IdProveedor, IdProject, IDCC, IDEX, NoCuenta, Moneda",
             "), aplicado AS (",
             "    SELECT IdEmpresa, IdProveedor, IdProject, IDCC, IDEX, NoCuenta, Moneda,",
-            "           COUNT(*) AS Filas, SUM(Total) AS Importe,",
-            "           CASE WHEN COUNT(Unidades) = COUNT(*) THEN SUM(Unidades) END AS Unidades",
+            "           COUNT(*) AS Filas, SUM(CAST(Total AS DECIMAL(20,2))) AS Importe,",
+            "           CASE WHEN COUNT(Unidades) = COUNT(*) THEN SUM(CAST(Unidades AS DECIMAL(20,6))) END AS Unidades",
             "    FROM DocumentosContablesAplicados",
             "    WHERE IdEmpresa = ? AND IdProveedor = ? AND Moneda = ?",
             "    GROUP BY IdEmpresa, IdProveedor, IdProject, IDCC, IDEX, NoCuenta, Moneda",
@@ -43,7 +46,8 @@ final class OrdenCompraParcial {
             // Las cifras guardadas se recuperan incluso si el rubro se agotó o ya no está en el presupuesto.
             "), guardados AS (",
             "    SELECT d.Id AS IdDetalle, oc.IdEmpresa, oc.IdProveedor, d.IdProject, d.IDCC, d.IDEX,",
-            "           d.NoCuenta, oc.Moneda, d.IdArea, d.Descripcion, d.Cantidad, d.Precio, d.Total",
+            "           d.NoCuenta, oc.Moneda, d.IdArea, d.Descripcion, CAST(d.Cantidad AS DECIMAL(20,6)) AS Cantidad,",
+            "           CAST(d.Precio AS DECIMAL(20,6)) AS Precio, CAST(d.Total AS DECIMAL(20,2)) AS Total",
             "    FROM orden_compra_detalle d INNER JOIN orden_compra oc ON oc.Id = d.IdOrdenCompra",
             "    WHERE oc.Id = ? AND oc.IdEmpresa = ? AND oc.IdProveedor = ? AND oc.IdTipoOrdenCompra = ?",
             // Cada renglón nuevo permite capturar una cantidad desde cero con el precio ponderado como sugerencia.
@@ -67,7 +71,10 @@ final class OrdenCompraParcial {
             "       r.Cantidad, r.Precio, r.Total, s.ImportePendiente, s.UnidadesPendientes,",
             "       (SELECT MAX(t.Descripcion) FROM project p INNER JOIN project_tarea t ON t.IdProject = p.Id",
             "         WHERE p.IdEmpresa = r.IdEmpresa AND p.Numero = r.IdProject AND t.Idex = r.IDEX) AS DescripcionTarea,",
-            // El saldo común se muestra una vez por rubro, con prioridad para un renglón guardado.
+            // El saldo es del rubro y se repite en cada área; el conteo permite avisar que es compartido.
+            "       COUNT(*) OVER (PARTITION BY r.IdEmpresa, r.IdProveedor, r.IdProject, r.IDCC, r.IDEX, r.NoCuenta, r.Moneda)",
+            "           AS RenglonesRubro,",
+            // Dentro del rubro, los renglones guardados van primero.
             "       ROW_NUMBER() OVER (PARTITION BY r.IdEmpresa, r.IdProveedor, r.IdProject, r.IDCC, r.IDEX, r.NoCuenta, r.Moneda",
             "                          ORDER BY r.IdDetalle IS NULL, r.IdArea, r.Descripcion, r.IdDetalle) AS PosicionRubro",
             "FROM renglones r LEFT JOIN saldos s",
@@ -116,7 +123,8 @@ final class OrdenCompraParcial {
         final BigDecimal total;
         final BigDecimal unidadesPendientes;
         final BigDecimal importePendiente;
-        final boolean muestraSaldo;
+        /** Renglones (áreas) que comparten el mismo saldo de rubro. */
+        final int renglonesRubro;
 
         private Renglon(ResultSet rs) throws SQLException {
             idDetalle = rs.getString("IdDetalle");
@@ -132,7 +140,7 @@ final class OrdenCompraParcial {
             total = rs.getBigDecimal("Total");
             unidadesPendientes = rs.getBigDecimal("UnidadesPendientes");
             importePendiente = rs.getBigDecimal("ImportePendiente");
-            muestraSaldo = rs.getInt("PosicionRubro") == 1;
+            renglonesRubro = rs.getInt("RenglonesRubro");
         }
     }
 }

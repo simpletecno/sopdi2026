@@ -4,7 +4,11 @@ package com.simpletecno.sopdi.ventas;
 import com.simpletecno.sopdi.utilerias.MyEmailMessanger;
 import com.simpletecno.sopdi.SopdiUI;
 import com.simpletecno.sopdi.utilerias.Utileria;
+import com.simpletecno.sopdi.utilerias.Transaccion;
+import com.simpletecno.sopdi.extras.infile.CertificacionFel;
+import com.simpletecno.sopdi.extras.infile.CertificadoFelRepositorio;
 import com.simpletecno.sopdi.extras.infile.InfileClient;
+import com.simpletecno.sopdi.extras.infile.IntentoFel;
 import com.vaadin.server.FontAwesome;
 import com.vaadin.server.Page;
 import com.vaadin.shared.Position;
@@ -15,6 +19,10 @@ import com.vaadin.ui.themes.ValoTheme;
 //import guatefac.Guatefac_Service;
 
 import javax.mail.MessagingException;
+import java.io.File;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -115,8 +123,13 @@ public class FacturaVentaAnularForm extends Window {
         anularBtn.addStyleName(ValoTheme.BUTTON_DANGER);
         anularBtn.setDescription("ANULAR DOCUMENTO");
         anularBtn.addListener((Button.ClickListener) (Button.ClickEvent event) -> {
-            anularDocumento(codigoPartida, tipoDocumento);
-            closeWindow();
+            anularBtn.setEnabled(false);
+            try {
+                anularDocumento(codigoPartida, tipoDocumento);
+                closeWindow();
+            } finally {
+                anularBtn.setEnabled(true);
+            }
         });
 
         anularLayout.addComponent(anularBtn);
@@ -203,165 +216,177 @@ public class FacturaVentaAnularForm extends Window {
 
         Logger.getLogger(this.getClass().getName()).log(Level.INFO,"QUERY BUSCAR FACTURA VENTA  : " + queryString);
 
+        String uuidAnulado;
+        String nitReceptor;
+        java.util.Date fechaDocumentoBase;
+        String archivoNombre;
+        BigDecimal montoDocumento;
+
         try {
             stQuery = ((SopdiUI) mainUI).databaseProvider.getCurrentConnection().createStatement();
             rsRecords = stQuery.executeQuery(queryString);
 
-            if (rsRecords.next()) {
+            if (!rsRecords.next()) {
+                return;
+            }
+            if(rsRecords.getString("UUID") == null || rsRecords.getString("UUID").isEmpty()) {
+                return;
+            }
 
-                if(rsRecords.getString("UUID") != null && !rsRecords.getString("UUID").isEmpty()) {
-
-                    /** Infile FEL **/
-                    boolean respuesta = infileClient.generarAnulacion(
-                            rsRecords.getString("UUID"),
-                            rsRecords.getString("NitProveedor"),
-                            codgioPartida,
-                            motivo.getValue(),
-                            rsRecords.getDate("Fecha"),
-                            fechaDt.getValue()
-                    );
-
-                    try {
-                        if (respuesta) {
-                            // Insertar documentoFel
-                            queryString =   "INSERT INTO certificado_fel_infile (";
-                            queryString +=  " Fecha, Origen, Descripcion, Saldo, Creditos, AlertasInfile, AlertasSat, ";
-                            queryString +=  " InformacionAdicional, UUID, Serie, Numero, JsonResponse, CodigoPartida, IdEmpresa, Estado) ";
-                            queryString +=  " VALUES (";
-                            queryString +=  "'" +Utileria.getFechaYYYYMMDDHHMMSS(infileClient.getFechaHoraEmision()) + "'";
-                            queryString +=  ", '" + infileClient.getOrigen() + "'";
-                            queryString +=  ", '" + infileClient.getDescripcion() + "'";
-                            queryString +=  ", '" + infileClient.getSaldo() + "'";
-                            queryString +=  ", '" + infileClient.getCreditos() + "'";
-                            queryString +=  ", " + infileClient.getAlertasInfile();
-                            queryString +=  ", " + infileClient.getAlertasSAT();
-                            queryString +=  ", '" + infileClient.getInformacionAdicional() + "'";
-                            queryString +=  ", '" + infileClient.getUUID() + "'";
-                            queryString +=  ", '" + infileClient.getSerie() + "'";
-                            queryString +=  ", '" + infileClient.getNumero() + "'";
-                            queryString +=  ", '" + infileClient.getRespuesta() + "'";
-                            queryString +=  ", '" + codigoPartida + "'";
-                            queryString +=  ", '" + ((SopdiUI)mainUI).sessionInformation.getStrAccountingCompanyId() + "'";
-                            queryString +=  ", 'ANULADO')";
-
-
-                            Logger.getLogger(this.getClass().getName()).log(Level.INFO, "QUERY DOCUMENTO ELECTROCNICO : " + queryString);
-
-                            try {
-
-                                stQuery = ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection().createStatement();
-                                stQuery.executeUpdate(queryString);
-
-                                ((FacturaVentaView) (mainUI.getNavigator().getCurrentView())).llenarTablaFacturaVenta();
-
-                                close();
-
-                            } catch (Exception ex1) {
-                                System.out.println("Error al insertar Documetno Electronico  : " + ex1.getMessage());
-                                ex1.printStackTrace();
-                                Notification notif = new Notification("HA OCURRIDO UN ERROR DE BASE DE DATOS : " + ex1.getMessage(),
-                                        Notification.Type.HUMANIZED_MESSAGE);
-                                notif.setDelayMsec(1500);
-                                notif.setPosition(Position.MIDDLE_CENTER);
-                                notif.setIcon(FontAwesome.WARNING);
-                                notif.show(Page.getCurrent());
-
-                                try {
-                                    String[] emailsTo = {"alerta@simpletecno.com"};
-                                    MyEmailMessanger eMail = new MyEmailMessanger();
-
-                                    eMail.postMail(emailsTo, "Error en SOPDI", "Error en base de datos :  " + this.getClass().getName() + " -->" + ex1.getMessage());
-                                } catch (MessagingException ex2) {
-                                    Logger.getLogger(SopdiUI.class.getName()).log(Level.SEVERE, null, ex2);
-                                }
-                            }
-
-
-                            // Actualizacion contabilidad_partida
-                            try {
-
-                                queryString = "UPDATE contabilidad_partida ";
-                                queryString += " SET Estatus = 'ANULADO' ";
-                                if(cuota==1) queryString += ",codigoCC = '" + codgioPartida + "' ";
-                                queryString += " WHERE codigoPartida = '" + codgioPartida + "' ";
-                                queryString += " AND IdEmpresa = " + empresaId;
-
-                                stQuery = ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection().createStatement();
-                                stQuery.executeUpdate(queryString);
-
-
-                            } catch (SQLException ex) {
-                                Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "ERROR AL MODIFICAR PARTIDA ESTATUS ANULADA");
-                                Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "QUERY : " + queryString);
-                                Notification.show("ERROR AL MODIFICAR PARTIDA ESTATUS ANULADA");
-                                ex.printStackTrace();
-                                return;
-                            }
-
-                            if (cuota == 1) {
-                                try {
-
-                                    queryString = "DELETE FROM contabilidad_partida ";
-                                    queryString += " WHERE codigoPartida = '" + codigoCC + "' ";
-                                    queryString += " AND IdEmpresa = " + empresaId;
-
-                                    stQuery = ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection().createStatement();
-                                    stQuery.executeUpdate(queryString);
-
-
-                                } catch (SQLException ex) {
-                                    Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "ERROR AL MODIFICAR PARTIDA ESTATUS ANULADA : " + infileClient.getDescripcionErrores().toString());
-                                    Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "QUERY : " + queryString);
-                                    Notification.show("ERROR AL MODIFICAR PARTIDA ESTATUS ANULADA  : " + infileClient.getDescripcionErrores().toString(), Notification.Type.ERROR_MESSAGE);
-                                    ex.printStackTrace();
-                                }
-                                try {
-
-                                    queryString = "UPDATE cuotas AS c ";
-                                    queryString += " JOIN cuotas_tipo AS ct ON c.TipoCuota = ct.IdCuota ";
-                                    queryString += " JOIN Producto_venta_empresa AS pve ON ct.IdProducto = pve.CorrelativoProducto ";
-                                    queryString += " JOIN contabilidad_partida AS cp ON cp.idProducto = pve.IdProducto ";
-                                    queryString += " AND c.CodigoPartida = cp.CodigoPartida ";
-                                    if (((SopdiUI) mainUI).sessionInformation.getStrAccountingCompanyRegimen().equals("EXENTA")) {
-                                        queryString += " SET c.MontoPagado = GREATEST(0, c.MontoPagado - cp.MontoDocumento) ";
-                                    } else {
-                                        queryString += " SET c.MontoPagado = GREATEST(0, c.MontoPagado - ROUND((cp.MontoDocumento * 112) / 100, 2)) ";
-                                    }
-                                    queryString += " WHERE cp.Estatus = 'ANULADO' ";
-                                    queryString += " AND cp.CodigoPartida = '" + codgioPartida + "' ";
-                                    queryString += " AND cp.IdEmpresa = " + empresaId + ";";
-
-                                    stQuery = ((SopdiUI) UI.getCurrent()).databaseProvider.getCurrentConnection().createStatement();
-                                    stQuery.executeUpdate(queryString);
-
-
-                                } catch (SQLException ex) {
-                                    Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "ERROR AL MODIFICAR CUOTA MONTO ANULADA : " + infileClient.getDescripcionErrores().toString());
-                                    Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "QUERY : " + queryString);
-                                    Notification.show("ERROR AL MODIFICAR CUOTA MONTO ANULADA  : " + infileClient.getDescripcionErrores().toString(), Notification.Type.ERROR_MESSAGE);
-                                    ex.printStackTrace();
-                                }
-                            }
-
-                            InfileClient.obtenerDTEPdf(rsRecords.getString("UUID"), rsRecords.getString("ArchivoNombre"));
-                            ((FacturaVentaView) (mainUI.getNavigator().getCurrentView())).llenarTablaFacturaVenta();
-                        } else {
-                            Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "ERROR AL CERTIFICAR EL DOCUMENTO DE VENTA : " + infileClient.getDescripcionErrores().toString());
-                            Notification.show("ERROR AL CERTIFICAR ANULACION DE DOCUMENTO DE VENTA  : " + infileClient.getDescripcionErrores().toString(), Notification.Type.ERROR_MESSAGE);
-                        }
-                    } catch (Exception e) {
-                        Notification.show("ERROR AL CERTIFICAR ANULACION DE DOCUMENTO DE VENTA  : " + e.getMessage());
-                        Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "ERROR AL CERTIFICAR ANULACION DE DOCUMENTO VENTA");
-                        e.printStackTrace();
-                    }
-                }
-
+            uuidAnulado = rsRecords.getString("UUID");
+            nitReceptor = rsRecords.getString("NitProveedor");
+            fechaDocumentoBase = rsRecords.getDate("Fecha");
+            archivoNombre = rsRecords.getString("ArchivoNombre");
+            montoDocumento = rsRecords.getBigDecimal("MontoDocumento");
+            if (montoDocumento != null) {
+                montoDocumento = montoDocumento.setScale(2, RoundingMode.HALF_UP);
             }
 
         } catch (Exception ex) {
             System.out.println("Error al leer tabla de DOCUMENTO VENTA : " + ex);
             Notification.show("ERROR AL LEER DOCUMENTO VENTA PARA ANULACION : " + ex.getMessage(), Notification.Type.ERROR_MESSAGE);
             ex.printStackTrace();
+            return;
+        }
+
+        /** Infile FEL **/
+        // Cliente nuevo por certificacion: el servicio rechaza uno ya usado.
+        infileClient = new InfileClient(((SopdiUI) mainUI).sessionInformation.getInfileEmisor());
+        final String motivoAnulacion = motivo.getValue();
+        final java.util.Date fechaAnulacion = fechaDt.getValue();
+
+        IntentoFel intento = new IntentoFel(
+                empresaId,
+                "ANULACION",
+                "ANUL",
+                codgioPartida,
+                nitReceptor,
+                montoDocumento,
+                uuidAnulado,
+                Integer.parseInt(((SopdiUI) mainUI).sessionInformation.getStrUserId()),
+                "ANULADO"
+        );
+
+        Connection cnx = ((SopdiUI) mainUI).databaseProvider.getCurrentConnection();
+        CertificacionFel.Resultado resultado;
+        try {
+            resultado = CertificacionFel.certificar(cnx, intento, infileClient,
+                    c -> c.generarAnulacion(uuidAnulado, nitReceptor, codgioPartida, motivoAnulacion,
+                            fechaDocumentoBase, fechaAnulacion));
+        } catch (SQLException | IllegalStateException ex) {
+            Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "Error al registrar la anulación en Infile", ex);
+            Notification.show("Error al registrar la anulación en Infile: " + ex.getMessage(), Notification.Type.ERROR_MESSAGE);
+            return;
+        }
+
+        switch (resultado.estado) {
+            case BLOQUEADA:
+                Notification.show("Hay un envío anterior a Infile pendiente de resolver (identificador "
+                        + resultado.identificadorBloqueante + "): resultado desconocido o contabilidad pendiente. No reintente; avise a contabilidad.",
+                        Notification.Type.ERROR_MESSAGE);
+                return;
+            case RECHAZADA:
+                Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "ERROR AL CERTIFICAR ANULACION DE DOCUMENTO VENTA : " + infileClient.getDescripcionErrores());
+                Notification.show("Infile rechazó la anulación: " + infileClient.getDescripcionErrores(),
+                        Notification.Type.ERROR_MESSAGE);
+                return;
+            case NO_ENVIADA:
+                Notification.show("No se pudo certificar la anulación en Infile: "
+                        + (infileClient.getUltimoError() != null ? infileClient.getUltimoError() : "motivo local (datos incompletos)"),
+                        Notification.Type.WARNING_MESSAGE);
+                return;
+            case INDETERMINADA:
+                Notification.show("No se pudo confirmar si Infile certificó el documento (identificador "
+                        + codgioPartida + "). No reintente; avise a contabilidad.",
+                        Notification.Type.ERROR_MESSAGE);
+                return;
+            default:
+                break;
+        }
+
+        if (!resultado.registrado) {
+            Notification.show("Documento CERTIFICADO pero no registrado; anote estos datos y avise. UUID: "
+                    + infileClient.getUUID() + ", serie: " + infileClient.getSerie()
+                    + ", número: " + infileClient.getNumero(), Notification.Type.ERROR_MESSAGE);
+            return;
+        }
+
+        // Actualizacion contabilidad_partida y cuotas, en una sola transaccion
+        queryString = "UPDATE contabilidad_partida ";
+        queryString += " SET Estatus = 'ANULADO' ";
+        if(cuota==1) queryString += ",codigoCC = '" + codgioPartida + "' ";
+        queryString += " WHERE codigoPartida = '" + codgioPartida + "' ";
+        queryString += " AND IdEmpresa = " + empresaId;
+        final String queryPartida = queryString;
+
+        String queryEliminarCC = null;
+        String queryCuota = null;
+        if (cuota == 1) {
+            queryString = "DELETE FROM contabilidad_partida ";
+            queryString += " WHERE codigoPartida = '" + codigoCC + "' ";
+            queryString += " AND IdEmpresa = " + empresaId;
+            queryEliminarCC = queryString;
+
+            queryString = "UPDATE cuotas AS c ";
+            queryString += " JOIN cuotas_tipo AS ct ON c.TipoCuota = ct.IdCuota ";
+            queryString += " JOIN Producto_venta_empresa AS pve ON ct.IdProducto = pve.CorrelativoProducto ";
+            queryString += " JOIN contabilidad_partida AS cp ON cp.idProducto = pve.IdProducto ";
+            queryString += " AND c.CodigoPartida = cp.CodigoPartida ";
+            if (((SopdiUI) mainUI).sessionInformation.getStrAccountingCompanyRegimen().equals("EXENTA")) {
+                queryString += " SET c.MontoPagado = GREATEST(0, c.MontoPagado - cp.MontoDocumento) ";
+            } else {
+                queryString += " SET c.MontoPagado = GREATEST(0, c.MontoPagado - ROUND((cp.MontoDocumento * 112) / 100, 2)) ";
+            }
+            queryString += " WHERE cp.Estatus = 'ANULADO' ";
+            queryString += " AND cp.CodigoPartida = '" + codgioPartida + "' ";
+            queryString += " AND cp.IdEmpresa = " + empresaId + ";";
+            queryCuota = queryString;
+        }
+        final String queryEliminarCCFinal = queryEliminarCC;
+        final String queryCuotaFinal = queryCuota;
+        final long idRegistroFel = resultado.idRegistro;
+
+        boolean contabilidadOk;
+        try {
+            Transaccion.ejecutar(cnx, c -> {
+                try (Statement st = c.createStatement()) {
+                    st.executeUpdate(queryPartida);
+                    if (queryEliminarCCFinal != null) {
+                        st.executeUpdate(queryEliminarCCFinal);
+                    }
+                    if (queryCuotaFinal != null) {
+                        st.executeUpdate(queryCuotaFinal);
+                    }
+                }
+                CertificadoFelRepositorio.marcarContabilizado(c, idRegistroFel);
+                return null;
+            });
+            contabilidadOk = true;
+        } catch (Exception ex) {
+            Logger.getLogger(this.getClass().getName()).log(Level.SEVERE,
+                    "ERROR AL ANULAR PARTIDA/CUOTA DESPUES DE CERTIFICAR. UUID " + uuidAnulado
+                            + " QUERIES : " + queryPartida + " | " + queryEliminarCCFinal + " | " + queryCuotaFinal, ex);
+            contabilidadOk = false;
+        }
+
+        // El PDF del documento anulado reemplaza al anterior en la misma ruta.
+        File pdfAnulado = (archivoNombre == null || archivoNombre.isEmpty()) ? null
+                : InfileClient.descargarPdf(uuidAnulado, archivoNombre);
+        if (pdfAnulado == null) {
+            Logger.getLogger(this.getClass().getName()).log(Level.WARNING, "ERROR AL OBTENER PDF DE LA ANULACION, VERIFIQUE! UUID " + uuidAnulado);
+            Notification.show("No se pudo descargar el PDF; se puede volver a obtener desde la lista de facturas", Notification.Type.WARNING_MESSAGE);
+        }
+
+        try {
+            ((FacturaVentaView) (mainUI.getNavigator().getCurrentView())).llenarTablaFacturaVenta();
+        } catch (Exception ex) {
+            Logger.getLogger(this.getClass().getName()).log(Level.WARNING, "No se pudo refrescar la lista de facturas", ex);
+        }
+
+        if (!contabilidadOk) {
+            Notification.show("Documento certificado y registrado (UUID " + infileClient.getUUID()
+                    + "), pero la contabilidad falló; avise.", Notification.Type.ERROR_MESSAGE);
+            return;
         }
 
         Notification.show("ANULACION DE DOCUMENTO VENTA EXITOSA!", Notification.Type.HUMANIZED_MESSAGE);

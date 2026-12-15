@@ -954,8 +954,10 @@ public class AutorizarPagosCorrientesView extends VerticalLayout implements View
         Map<String, List<FilaCheque>> grupos = new LinkedHashMap<>();
         agregarFilasCheque(grupos, porPagarContainer, "PP", SELECCIONAR_PROPERTY,
                 A_LIQUIDAR_MONTO_CHEQUESF_PROPERTY, ID_PROVEEDOR_PROPERTY, MONEDA_PROPERTY, CHEQUE_PROPERTY);
+        // Un cheque por Orden de Compra: se agrupa por OC_ID (no por proveedor), para
+        // que cada OC reciba su propio número de cheque aunque sea el mismo proveedor.
         agregarFilasCheque(grupos, anticiposOCContainer, "OC", OC_SELECCIONAR_PROPERTY,
-                OC_MONTO_PAGARSF_PROPERTY, OC_IDPROVEEDOR_OC_PROPERTY, OC_MONEDA_OC_PROPERTY, OC_CHEQUE_OC_PROPERTY);
+                OC_MONTO_PAGARSF_PROPERTY, OC_ID_PROPERTY, OC_MONEDA_OC_PROPERTY, OC_CHEQUE_OC_PROPERTY);
         agregarFilasCheque(grupos, liquidacionContainer, "LIQ", LIQ_SELECCIONAR_PROPERTY,
                 LIQ_MONTO_SF_PROPERTY, LIQ_IDLIQUIDADOR_PROPERTY, null, LIQ_CHEQUE_PROPERTY);
         return grupos;
@@ -2104,13 +2106,14 @@ public class AutorizarPagosCorrientesView extends VerticalLayout implements View
         String cuentaBancoMonedaLocal = obtenerNomenclaturaBancoPorMoneda("QUETZALES");
         String cuentaBancoMonedaExtranjera = obtenerNomenclaturaBancoPorMoneda("DOLARES");
 
-        // Agrupar por (noCheque|idProveedor): mismo cheque + mismo proveedor = una sola partida
+        // Un cheque por Orden de Compra: cada OC genera su propia partida, aunque sea el
+        // mismo proveedor. Se agrupa por OC_ID (cada OC tiene su cheque único).
         LinkedHashMap<String, List<Object>> grupos = new LinkedHashMap<>();
         for (Object itemId : anticiposOCContainer.getItemIds()) {
             String noCheque   = nvlC(anticiposOCContainer.getContainerProperty(itemId, OC_CHEQUE_OC_PROPERTY).getValue());
             if (noCheque.isEmpty()) continue;
-            String idProveedor = nvlC(anticiposOCContainer.getContainerProperty(itemId, OC_IDPROVEEDOR_OC_PROPERTY).getValue());
-            grupos.computeIfAbsent(noCheque + "|" + idProveedor, k -> new ArrayList<>()).add(itemId);
+            String ocId = nvlC(anticiposOCContainer.getContainerProperty(itemId, OC_ID_PROPERTY).getValue());
+            grupos.computeIfAbsent(ocId, k -> new ArrayList<>()).add(itemId);
         }
 
 
