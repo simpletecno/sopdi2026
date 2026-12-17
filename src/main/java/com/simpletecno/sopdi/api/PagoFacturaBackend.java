@@ -211,7 +211,7 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
         BigDecimal iva = CERO;
         for (int i = 0; i < entradas.length(); i++) {
             JSONObject entrada = entradas.getJSONObject(i);
-            JSONObject configuracion = producto(conexion, id, entrada.optString("idNomenclatura", null));
+            JSONObject configuracion = producto(conexion, id, entrada.has("correlativoProducto") ? entrada.getInt("correlativoProducto") : null);
             String idNomenclatura = configuracion.getString("idNomenclatura");
             cuenta(conexion, id, idNomenclatura);
             JSONObject frases = configuracion.getJSONObject("frases");
@@ -234,18 +234,19 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
         return datosFiscales.put("lineas", lineas).put("iva", iva);
     }
 
-    private static JSONObject producto(Connection conexion, long empresa, String nomenclatura) throws Exception {
+    // Con correlativoProducto se usa ese producto; sin cuotas, el único producto de venta de la empresa.
+    private static JSONObject producto(Connection conexion, long empresa, Integer correlativoProducto) throws Exception {
         String sql =
                 "SELECT pve.CorrelativoProducto,pve.IdProducto,pve.IdNomenclatura,pve.InfileTipo,pvf.Frase,pvf.Escenario"
                         + " FROM producto_venta_empresa pve"
                         + " LEFT"
                         + " JOIN producto_venta_frases pvf ON pvf.CorrelativoProducto=pve.CorrelativoProducto"
                         + " WHERE pve.IdEmpresa=? AND pve.Especial=0"
-                + (nomenclatura == null ? "" : " AND CAST(pve.IdNomenclatura AS CHAR)=?");
+                + (correlativoProducto == null ? "" : " AND pve.CorrelativoProducto=?");
         try (PreparedStatement sentencia = conexion.prepareStatement(sql)) {
             sentencia.setLong(1, empresa);
-            if (nomenclatura != null) {
-                sentencia.setString(2, nomenclatura);
+            if (correlativoProducto != null) {
+                sentencia.setInt(2, correlativoProducto);
             }
             try (ResultSet resultado = sentencia.executeQuery()) {
                 JSONObject configuracion = null;
@@ -254,7 +255,7 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
                 while (resultado.next()) {
                     String configuracionActual = resultado.getString("CorrelativoProducto");
                     if (configuracion != null && !Objects.equals(correlativo, configuracionActual)) {
-                        throw new IllegalArgumentException("Producto ambiguo: indique una nomenclatura con configuración única");
+                        throw new IllegalArgumentException("Producto ambiguo: envíe cuotas con correlativoProducto");
                     }
                     if (configuracion == null) {
                         correlativo = configuracionActual;
@@ -279,7 +280,9 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
                     }
                 }
                 if (configuracion == null) {
-                    throw new IllegalArgumentException("Producto FEL no configurado para la nomenclatura");
+                    throw new IllegalArgumentException(correlativoProducto == null
+                            ? "Producto FEL no configurado"
+                            : "Producto FEL no configurado: correlativoProducto " + correlativoProducto);
                 }
                 return configuracion.put("frases", frases);
             }

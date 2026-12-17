@@ -24,7 +24,7 @@ public class PagoFacturaRegressionTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private static PagoYFactura pago() throws Exception {
-        return JSON.readValue("{\"idEmpresa\":1,\"idProveedor\":\"007\",\"monto\":112,\"fecha\":\"2026-11-18\",\"numeroComprobante\":\"COMP-1\",\"idTransaction\":\"tx-1\",\"cuotas\":[{\"concepto\":\"Mantenimiento\",\"monto\":112,\"idNomenclatura\":\"300\",\"idTransactionItem\":\"item-1\"}]}", PagoYFactura.class);
+        return JSON.readValue("{\"idEmpresa\":1,\"idProveedor\":\"007\",\"monto\":112,\"fecha\":\"2026-11-18\",\"numeroComprobante\":\"COMP-1\",\"idTransaction\":\"tx-1\",\"cuotas\":[{\"concepto\":\"Mantenimiento\",\"monto\":112,\"correlativoProducto\":1,\"idTransactionItem\":\"item-1\"}]}", PagoYFactura.class);
     }
 
     private static JSONObject certificado(String codigo) {
@@ -454,6 +454,48 @@ public class PagoFacturaRegressionTest {
             try (Connection conexion = escenario.abrir()) {
                 assertEquals(1, adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(solicitud)).getJSONArray("lineas").length());
                 escenario.sql("INSERT INTO producto_venta_empresa VALUES(2,56,1,'300','S',0)");
+                falla(IllegalArgumentException.class, () -> adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(solicitud)));
+            }
+        }
+    }
+
+    @Test
+    public void cuotaIdentificaElProductoPorCorrelativo() throws Exception {
+        PagoYFactura solicitud = pago();
+        assertEquals(1, PagoFacturaValidacion.solicitud(solicitud).getJSONArray("cuotas").getJSONObject(0).getInt("correlativoProducto"));
+        PagoYFactura.Cuota cuota = solicitud.getCuotas().get(0);
+        cuota.setCorrelativoProducto(null);
+        falla(IllegalArgumentException.class, () -> PagoFacturaValidacion.solicitud(solicitud));
+        cuota.setCorrelativoProducto(0);
+        falla(IllegalArgumentException.class, () -> PagoFacturaValidacion.solicitud(solicitud));
+        cuota.setCorrelativoProducto(1);
+        cuota.setIdNomenclatura("300");
+        try {
+            PagoFacturaValidacion.solicitud(solicitud);
+            fail("idNomenclatura ya no se admite");
+        } catch (IllegalArgumentException excepcion) {
+            assertTrue(excepcion.getMessage().contains("correlativoProducto"));
+        }
+        PagoYFactura texto = JSON.readValue("{\"cuotas\":[{\"correlativoProducto\":\"2\"}]}", PagoYFactura.class);
+        assertEquals(Integer.valueOf(2), texto.getCuotas().get(0).getCorrelativoProducto());
+    }
+
+    @Test
+    public void correlativoEligeEntreProductosDeLaMismaCuentaEnMariaDb() throws Exception {
+        try (Fixture escenario = new Fixture()) {
+            Assume.assumeTrue(escenario.maria);
+            escenario.configurar();
+            // Varios productos en la misma cuenta, como los mantenimientos mensuales.
+            escenario.sql("INSERT INTO producto_venta_empresa VALUES(2,56,1,'300','S',0)");
+            escenario.sql("INSERT INTO producto_venta_frases VALUES(2,1,1)");
+            PagoFacturaBackend adaptador = new PagoFacturaBackend();
+            PagoYFactura solicitud = pago();
+            solicitud.getCuotas().get(0).setCorrelativoProducto(2);
+            try (Connection conexion = escenario.abrir()) {
+                JSONObject linea = adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(solicitud)).getJSONArray("lineas").getJSONObject(0);
+                assertEquals(56, linea.getInt("idProducto"));
+                assertEquals("300", linea.getString("idNomenclatura"));
+                solicitud.getCuotas().get(0).setCorrelativoProducto(99);
                 falla(IllegalArgumentException.class, () -> adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(solicitud)));
             }
         }

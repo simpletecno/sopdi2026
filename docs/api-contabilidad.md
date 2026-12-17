@@ -569,9 +569,10 @@ No se cambian nombres camelCase ni se incorporan alias PascalCase. Se valida la 
 | idTransactionItem | string opcional, hasta 128 caracteres | Referencia externa del detalle; no se admiten duplicados en la solicitud. |
 | concepto | string opcional | Descripción; null se normaliza como Cuota. |
 | monto | number positivo | Hasta dos decimales; cero, negativo o null provocan 400. No se omiten líneas. |
-| idNomenclatura | string | Obligatorio con cuotas; requiere cuenta habilitada y producto FEL inequívoco de la empresa. Se compara como texto exacto con `CAST(IdNomenclatura AS CHAR)` de `contabilidad_nomenclatura_empresa` y `producto_venta_empresa`: es el **ID** de la cuenta convertido a texto (por ejemplo "1001"), no el código contable con guiones. |
+| correlativoProducto | entero positivo | Obligatorio con cuotas. Es `CorrelativoProducto` de `producto_venta_empresa` (con `IdEmpresa` de la solicitud y `Especial=0`); acepta número o texto numérico. El producto define la cuenta (`IdNomenclatura`, que debe estar habilitada en `contabilidad_nomenclatura_empresa`), las frases FEL, si es bien o servicio y el `IdProducto` guardado en la partida. Varios productos pueden compartir cuenta: cada correlativo identifica uno solo. |
+| idNomenclatura | — | **Ya no se admite** (desde 2026-12-17). Si se envía, la solicitud se rechaza con 400 y el mensaje pide `correlativoProducto`. |
 
-Cada línea conserva juntos concepto, monto, nomenclatura y producto. No se reutilizan índices de una lista filtrada para obtener la cuenta de otra línea.
+Cada línea conserva juntos concepto, monto, producto y su cuenta. No se reutilizan índices de una lista filtrada para obtener la cuenta de otra línea.
 
 ### 7.4 Validaciones y errores 400
 
@@ -788,7 +789,7 @@ Esta tabla expresa accesos visibles desde el API y sus helpers revisados. No dec
 | `codigoCC` | Campo textual de cuenta corriente en partidas; FEL lo iguala a codigoPartida. |
 | `numeroComprobante` | Dato persistido en la operación, sin unicidad ni deduplicación por sí solo. |
 | `idCuota` | Se conserva en la solicitud; no aplica ni actualiza una cuota interna. |
-| `idNomenclatura` | Long en el CRUD de partidas; String en Cuota y en configuración leída por FEL. |
+| `idNomenclatura` | Long en el CRUD de partidas; en FEL se obtiene del producto indicado por `correlativoProducto` (la Cuota ya no lo recibe). |
 | `uuid` | Identificador de autorización FEL entregado por INFILE. |
 | `numero` de respuesta FEL | Número del DTE como Long; distinto de numeroDocumento string en el modelo de partidas. |
 
@@ -1028,13 +1029,13 @@ Generar y guardar Idempotency-Key antes del primer envío; reutilizarla junto co
       "idTransactionItem": "detalle-ejemplo-1",
       "concepto": "Servicio de ejemplo",
       "monto": 112.00,
-      "idNomenclatura": "1001"
+      "correlativoProducto": 64
     }
   ]
 }
 ~~~
 
-El valor de `idNomenclatura` es ficticio. El ejemplo de Swagger del modelo (`"5111-01"`) no coincidiría con la comparación por ID descrita en 7.3.
+El valor de `correlativoProducto` es ficticio; debe ser el `CorrelativoProducto` de un producto de venta de la empresa.
 
 Guardar ese cuerpo en pago-factura.json. ApiBase y ApiKey representan la configuración del entorno; IdempotencyKey debe haberse guardado en el consumidor.
 
