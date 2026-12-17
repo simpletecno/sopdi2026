@@ -314,30 +314,58 @@ public class IsrRetenidoPorDeclararForm extends Window {
             stQuery = ((SopdiUI) mainUI).databaseProvider.getCurrentConnection().createStatement();
 
             // Una fila por CodigoCC y por mes: en planilla el CodigoCC es fijo por empleado,
-            // así que cada planilla agrega otra línea con el mismo CodigoCC. El saldo de cada
-            // fila es solo el de ese mes; los pagos con formulario se controlan con PagadoIVA.
-            queryString = "SELECT CodigoCC, IdNomenclatura, Extract(YEAR_MONTH FROM Fecha) Periodo, ";
+            // así que cada planilla agrega otra línea con el mismo CodigoCC.
+            // - SaldoTotal (todo el CodigoCC, con formularios, cierre y apertura) decide si hay algo
+            //   pendiente, igual que antes: lo ya saldado no aparece.
+            // - Ese saldo se reparte entre los meses pendientes, del más reciente al más antiguo,
+            //   sin pasarse del total. Cierre y apertura no forman meses propios.
+            String fechaCorte = Utileria.getFechaYYYYMMDD_1(finDt.getValue());
+            String idNomenclaturaIsr = ((SopdiUI) UI.getCurrent()).cuentasContablesDefault.getIsrRetenidoPorPagar();
+
+            queryString = "SELECT m.*, t.SaldoTotal FROM ( ";
+            queryString += " SELECT CodigoCC, IdNomenclatura, Extract(YEAR_MONTH FROM Fecha) Periodo, ";
             queryString += " MAX(Fecha) Fecha, MAX(NumeroDocumento) NumeroDocumento, MAX(NombreProveedor) NombreProveedor, MAX(TipoDocumento) TipoDocumento, ";
             queryString += " ROUND(SUM(HaberQuetzales) - SUM(DebeQuetzales), 2) Saldo ";
             queryString += " FROM contabilidad_partida " + " ";
             queryString += " WHERE  IdEmpresa = " + empresaId;
             queryString += " AND Extract(YEAR_MONTH FROM Fecha) >= 202001 ";
-            queryString += " AND Fecha <= '" + Utileria.getFechaYYYYMMDD_1(finDt.getValue())  + "' ";
-            queryString += " AND IdNomenclatura = " + ((SopdiUI) UI.getCurrent()).cuentasContablesDefault.getIsrRetenidoPorPagar() + " ";
+            queryString += " AND Fecha <= '" + fechaCorte + "' ";
+            queryString += " AND IdNomenclatura = " + idNomenclaturaIsr + " ";
 //            queryString += " AND TipoDocumento IN ('CONSTANCIA ISR COMPRA')";
-            queryString += " AND TipoDocumento <> 'FORMULARIO ISR RETENIDO' ";
+            queryString += " AND TipoDocumento NOT IN ('FORMULARIO ISR RETENIDO', 'PARTIDA CIERRE', 'PARTIDA APERTURA') ";
             queryString += " AND Estatus <> 'ANULADO' ";
             queryString += " AND PagadoIVA = 'NO' ";
             queryString += " GROUP BY CodigoCC, IdNomenclatura, Periodo ";
             queryString += " HAVING Saldo > 0 ";
-            queryString += " ORDER BY Periodo, Fecha ";
+            queryString += " ) m INNER JOIN ( ";
+            queryString += " SELECT CodigoCC, ROUND(SUM(HaberQuetzales) - SUM(DebeQuetzales), 2) SaldoTotal ";
+            queryString += " FROM contabilidad_partida ";
+            queryString += " WHERE IdEmpresa = " + empresaId;
+            queryString += " AND Fecha <= '" + fechaCorte + "' ";
+            queryString += " AND IdNomenclatura = " + idNomenclaturaIsr + " ";
+            queryString += " AND Estatus <> 'ANULADO' ";
+            queryString += " GROUP BY CodigoCC ";
+            queryString += " HAVING SaldoTotal > 0 ";
+            queryString += " ) t ON t.CodigoCC = m.CodigoCC ";
+            queryString += " ORDER BY m.CodigoCC, m.Periodo DESC ";
 
 //System.out.println(queryString);
 
             rsRecords = stQuery.executeQuery(queryString);
 
+            String codigoCCActual = null;
+            double saldoPorRepartir = 0.00;
+
             while (rsRecords.next()) {
-                double isrSaldo = rsRecords.getDouble("Saldo");
+                if (!rsRecords.getString("CodigoCC").equals(codigoCCActual)) {
+                    codigoCCActual = rsRecords.getString("CodigoCC");
+                    saldoPorRepartir = rsRecords.getDouble("SaldoTotal");
+                }
+                double isrSaldo = Utileria.round(Math.min(rsRecords.getDouble("Saldo"), saldoPorRepartir));
+                if (isrSaldo <= 0.00) {
+                    continue;
+                }
+                saldoPorRepartir = Utileria.round(saldoPorRepartir - isrSaldo);
                 String periodo = rsRecords.getString("Periodo");
 
                 Object itemId = isrRetenidoContainer.addItem();
@@ -352,6 +380,7 @@ public class IsrRetenidoPorDeclararForm extends Window {
                 isrRetenidoDetailGrid.select(itemId);
                 totalISRPorPagar += isrSaldo;
             }
+            isrRetenidoContainer.sort(new Object[]{PERIODO_PROPERTY, PROVEEDOR_PROPERTY}, new boolean[]{true, true});
             isrRetenidoFooter.getCell(MONTO_PROPERTY).setText(numberFormat.format(totalISRPorPagar));
 
             Object itemId = isrHeaderContainer.addItem();
