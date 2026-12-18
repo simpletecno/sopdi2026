@@ -52,14 +52,34 @@ public class PagoYFacturaResource {
     @GET
     @Path("/operaciones/{id}")
     @Operation(summary = "Consultar una operación sin certificar ni contabilizar")
-    public Response operacion(@PathParam("id") String id, @QueryParam("idEmpresa") Long empresa, @Context ContainerRequestContext contexto) {
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Estado actual de la operación (sin pdfBase64)", content = @Content(schema = @Schema(implementation = PagoYFacturaResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Falta idEmpresa"),
+            @ApiResponse(responseCode = "401", description = "API key no válida"),
+            @ApiResponse(responseCode = "403", description = "Empresa distinta de la autorizada"),
+            @ApiResponse(responseCode = "404", description = "Operación no encontrada"),
+            @ApiResponse(responseCode = "500", description = "Error al consultar")
+    })
+    public Response operacion(@PathParam("id") String id,
+                              @QueryParam("idEmpresa") @Parameter(description = "Obligatorio, salvo que la API key ya esté asociada a una empresa") Long empresa,
+                              @Context ContainerRequestContext contexto) {
         return consultar(id, null, empresa, contexto);
     }
 
     @GET
     @Path("/operaciones")
     @Operation(summary = "Consultar por idTransaction exacto dentro de una empresa")
-    public Response referencia(@QueryParam("idTransaction") String referenciaExterna, @QueryParam("idEmpresa") Long empresa, @Context ContainerRequestContext contexto) {
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Estado actual de la operación (sin pdfBase64)", content = @Content(schema = @Schema(implementation = PagoYFacturaResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Falta idTransaction o idEmpresa, o idTransaction mayor de 128 caracteres"),
+            @ApiResponse(responseCode = "401", description = "API key no válida"),
+            @ApiResponse(responseCode = "403", description = "Empresa distinta de la autorizada"),
+            @ApiResponse(responseCode = "404", description = "Operación no encontrada"),
+            @ApiResponse(responseCode = "500", description = "Error al consultar")
+    })
+    public Response referencia(@QueryParam("idTransaction") @Parameter(description = "Máximo 128 caracteres", required = true) String referenciaExterna,
+                               @QueryParam("idEmpresa") @Parameter(description = "Obligatorio, salvo que la API key ya esté asociada a una empresa") Long empresa,
+                               @Context ContainerRequestContext contexto) {
         return consultar(null, referenciaExterna, empresa, contexto);
     }
 

@@ -56,6 +56,8 @@ public class ApiApplication extends ResourceConfig {
                         .version("1.1.0")
                         .description("API REST para proveedores, clientes por empresa, partidas y operaciones FEL trazables. " +
                                 "Autenticación mediante header **X-API-Key**."))
+                // Sin esto Swagger UI llama a la raíz del servidor (http://host:8080/clientes → 404)
+                .addServersItem(new io.swagger.v3.oas.models.servers.Server().url("/sopdi/api"))
                 .schemaRequirement("ApiKeyAuth", apiKeyScheme)
                 .addSecurityItem(new SecurityRequirement().addList("ApiKeyAuth"));
 

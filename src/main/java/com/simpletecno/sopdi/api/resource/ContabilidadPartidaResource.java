@@ -5,12 +5,12 @@ import com.simpletecno.sopdi.api.ApiKeyFilter;
 import com.simpletecno.sopdi.api.model.ContabilidadPartida;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
@@ -28,6 +28,10 @@ import java.util.List;
 @Consumes(MediaType.APPLICATION_JSON)
 @Tag(name = "Contabilidad Partidas", description = "CRUD de la tabla contabilidad_partida")
 @SecurityRequirement(name = "ApiKeyAuth")
+@ApiResponses({
+        @ApiResponse(responseCode = "401", description = "API key no válida"),
+        @ApiResponse(responseCode = "500", description = "Error de base de datos")
+})
 public class ContabilidadPartidaResource {
 
     // ─── GET /contabilidad-partidas ──────────────────────────────────────────
@@ -36,28 +40,19 @@ public class ContabilidadPartidaResource {
     @Operation(
         summary = "Listar partidas contables",
         description = "Retorna partidas con filtros opcionales por empresa, estatus y rango de fechas.",
-        parameters = {
-            @Parameter(name = "idEmpresa",   in = ParameterIn.QUERY, description = "ID de la empresa"),
-            @Parameter(name = "estatus",     in = ParameterIn.QUERY, description = "Estatus: INGRESADO, REVISADO, ANULADO"),
-            @Parameter(name = "fechaDesde",  in = ParameterIn.QUERY, description = "Fecha inicio (YYYY-MM-DD)"),
-            @Parameter(name = "fechaHasta",  in = ParameterIn.QUERY, description = "Fecha fin   (YYYY-MM-DD)"),
-            @Parameter(name = "codigoCC",    in = ParameterIn.QUERY, description = "Código de cuenta corriente"),
-            @Parameter(name = "pagina",      in = ParameterIn.QUERY, schema = @Schema(defaultValue = "1")),
-            @Parameter(name = "tamano",      in = ParameterIn.QUERY, schema = @Schema(defaultValue = "50"))
-        },
         responses = {
             @ApiResponse(responseCode = "200",
                 content = @Content(array = @ArraySchema(schema = @Schema(implementation = ContabilidadPartida.class))))
         }
     )
     public Response listar(
-            @QueryParam("idEmpresa")  Long   idEmpresa,
-            @QueryParam("estatus")    String estatus,
-            @QueryParam("fechaDesde") String fechaDesde,
-            @QueryParam("fechaHasta") String fechaHasta,
-            @QueryParam("codigoCC")   String codigoCC,
-            @QueryParam("pagina")  @DefaultValue("1")  int pagina,
-            @QueryParam("tamano")  @DefaultValue("50") int tamano,
+            @QueryParam("idEmpresa")  @Parameter(description = "ID de la empresa. Si la API key está asociada a una empresa, se ignora y se usa la de la clave") Long   idEmpresa,
+            @QueryParam("estatus")    @Parameter(description = "Estatus: INGRESADO, REVISADO, ANULADO") String estatus,
+            @QueryParam("fechaDesde") @Parameter(description = "Fecha inicio (YYYY-MM-DD)") String fechaDesde,
+            @QueryParam("fechaHasta") @Parameter(description = "Fecha fin   (YYYY-MM-DD)") String fechaHasta,
+            @QueryParam("codigoCC")   @Parameter(description = "Código de cuenta corriente") String codigoCC,
+            @QueryParam("pagina")  @DefaultValue("1")  @Parameter(description = "Número de página (desde 1)") int pagina,
+            @QueryParam("tamano")  @DefaultValue("50") @Parameter(description = "Registros por página (1 a 500; fuera de rango se usa 50)") int tamano,
             @Context ContainerRequestContext reqCtx) {
 
         // Si la clave está asociada a una empresa, se ignora el parámetro y se
@@ -166,7 +161,8 @@ public class ContabilidadPartidaResource {
         requestBody = @RequestBody(required = true,
             content = @Content(schema = @Schema(implementation = ContabilidadPartida.class))),
         responses = {
-            @ApiResponse(responseCode = "201", description = "Creada"),
+            @ApiResponse(responseCode = "201", description = "Creada",
+                content = @Content(schema = @Schema(implementation = ContabilidadPartida.class))),
             @ApiResponse(responseCode = "400", description = "Datos inválidos")
         }
     )
@@ -212,11 +208,14 @@ public class ContabilidadPartidaResource {
     @Path("/{id}")
     @Operation(
         summary = "Actualizar partida contable",
-        description = "Solo se permite actualizar el Estatus y los montos de autorización/anticipo.",
+        description = "Actualiza estatus, montoAutorizadoPagar, montoAplicarAnticipo, referencia, nombreProveedor, "
+                + "debe, haber, debeQuetzales y haberQuetzales. Los demás campos se ignoran. "
+                + "Reemplaza esos nueve campos: los que no se envíen se guardan vacíos (texto) o 0 (montos).",
         requestBody = @RequestBody(required = true,
             content = @Content(schema = @Schema(implementation = ContabilidadPartida.class))),
         responses = {
-            @ApiResponse(responseCode = "200", description = "Actualizada"),
+            @ApiResponse(responseCode = "200", description = "Actualizada",
+                content = @Content(schema = @Schema(implementation = ContabilidadPartida.class))),
             @ApiResponse(responseCode = "404", description = "No encontrada")
         }
     )
