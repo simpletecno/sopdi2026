@@ -577,8 +577,9 @@ public class SelectEmpresaContable extends Window {
             ((SopdiUI) mainUI).sessionInformation.setDblMontoInicialBaseIsrSegundoPorcentaje(rsRecords.getDouble("MontoInicialBaseIsrSegundoPorcentaje"));
             ((SopdiUI) mainUI).sessionInformation.setDblSegundoPorcentajeIsr(rsRecords.getDouble("SegundoPorcentajeIsr"));
 
+            String nitEmisor = rsRecords.getString("Nit");
             Emisor emisor = new Emisor(
-                    rsRecords.getString("Nit"),
+                    nitEmisor == null ? null : nitEmisor.trim(), // Infile rechaza el NIT con espacios al firmar
                     rsRecords.getString("Empresa"),
                     String.valueOf(rsRecords.getString("CorreoContacto")),
                     new Direccion(

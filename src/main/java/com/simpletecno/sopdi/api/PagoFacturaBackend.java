@@ -224,7 +224,8 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
             BigDecimal base = CalculoFiscal.base(monto, exento);
             BigDecimal impuesto = CalculoFiscal.iva(monto, exento);
             lineas.put(new JSONObject(PagoFacturaValidacion.canonico(entrada)).put("idNomenclatura", idNomenclatura)
-                    .put("idProducto", configuracion.opt("idProducto")).put("bienOServicio", configuracion.getString("bienOServicio"))
+                    .put("idProducto", configuracion.opt("idProducto")).put("nombreProducto", configuracion.optString("nombreProducto", ""))
+                    .put("bienOServicio", configuracion.getString("bienOServicio"))
                     .put("frases", frases).put("base", base).put("iva", impuesto));
             iva = iva.add(impuesto);
         }
@@ -237,7 +238,7 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
     // Con correlativoProducto se usa ese producto; sin cuotas, el único producto de venta de la empresa.
     private static JSONObject producto(Connection conexion, long empresa, Integer correlativoProducto) throws Exception {
         String sql =
-                "SELECT pve.CorrelativoProducto,pve.IdProducto,pve.IdNomenclatura,pve.InfileTipo,pvf.Frase,pvf.Escenario"
+                "SELECT pve.CorrelativoProducto,pve.IdProducto,pve.NombreProducto,pve.IdNomenclatura,pve.InfileTipo,pvf.Frase,pvf.Escenario"
                         + " FROM producto_venta_empresa pve"
                         + " LEFT"
                         + " JOIN producto_venta_frases pvf ON pvf.CorrelativoProducto=pve.CorrelativoProducto"
@@ -267,7 +268,8 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
                         if (idNomenclatura == null || idNomenclatura.isBlank()) {
                             throw new IllegalArgumentException("Producto sin nomenclatura");
                         }
-                        configuracion = new JSONObject().put("idNomenclatura", idNomenclatura).put("idProducto", resultado.getObject("IdProducto")).put("bienOServicio", bien);
+                        configuracion = new JSONObject().put("idNomenclatura", idNomenclatura).put("idProducto", resultado.getObject("IdProducto")).put("bienOServicio", bien)
+                                .put("nombreProducto", resultado.getString("NombreProducto") == null ? "" : resultado.getString("NombreProducto"));
                     }
                     int frase = resultado.getInt("Frase");
                     int escenario = resultado.getInt("Escenario");
@@ -287,6 +289,12 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
                 return configuracion.put("frases", frases);
             }
         }
+    }
+
+    // Descripción de la línea del DTE: nombre del producto antes del concepto enviado por el cliente de la API.
+    static String descripcionLinea(String nombreProducto, String concepto) {
+        String nombre = nombreProducto == null ? "" : nombreProducto.trim();
+        return nombre.isEmpty() ? concepto : nombre + " - " + concepto;
     }
 
     public String folio(Connection conexion, JSONObject solicitud) {
@@ -340,7 +348,7 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
         JSONArray lineas = datosFiscales.getJSONArray("lineas");
         for (int i = 0; i < lineas.length(); i++) {
             JSONObject linea = lineas.getJSONObject(i);
-            Producto producto = new Producto(linea.getString("concepto"), linea.getBigDecimal("monto"), 1, linea.optString("comentario", ""), linea.getString("bienOServicio"));
+            Producto producto = new Producto(descripcionLinea(linea.optString("nombreProducto", ""), linea.getString("concepto")), linea.getBigDecimal("monto"), 1, linea.optString("comentario", ""), linea.getString("bienOServicio"));
             JSONObject frases = linea.getJSONObject("frases");
             for (String nombreCampo : frases.keySet()) {
                 producto.agregarFrase(Integer.parseInt(nombreCampo), frases.getInt(nombreCampo));

@@ -453,7 +453,7 @@ public class PagoFacturaRegressionTest {
             solicitud.setCuotas(null);
             try (Connection conexion = escenario.abrir()) {
                 assertEquals(1, adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(solicitud)).getJSONArray("lineas").length());
-                escenario.sql("INSERT INTO producto_venta_empresa VALUES(2,56,1,'300','S',0)");
+                escenario.sql("INSERT INTO producto_venta_empresa VALUES(2,56,1,'300','S',0,'OTRO')");
                 falla(IllegalArgumentException.class, () -> adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(solicitud)));
             }
         }
@@ -481,12 +481,20 @@ public class PagoFacturaRegressionTest {
     }
 
     @Test
+    public void descripcionDeLineaAnteponeElNombreDelProducto() {
+        assertEquals("MORA - Rechazo por mora", PagoFacturaBackend.descripcionLinea("MORA", "Rechazo por mora"));
+        assertEquals("MORA - Rechazo por mora", PagoFacturaBackend.descripcionLinea("  MORA ", "Rechazo por mora"));
+        assertEquals("Rechazo por mora", PagoFacturaBackend.descripcionLinea(null, "Rechazo por mora"));
+        assertEquals("Rechazo por mora", PagoFacturaBackend.descripcionLinea(" ", "Rechazo por mora"));
+    }
+
+    @Test
     public void correlativoEligeEntreProductosDeLaMismaCuentaEnMariaDb() throws Exception {
         try (Fixture escenario = new Fixture()) {
             Assume.assumeTrue(escenario.maria);
             escenario.configurar();
             // Varios productos en la misma cuenta, como los mantenimientos mensuales.
-            escenario.sql("INSERT INTO producto_venta_empresa VALUES(2,56,1,'300','S',0)");
+            escenario.sql("INSERT INTO producto_venta_empresa VALUES(2,56,1,'300','S',0,'CUOTA EXTRA')");
             escenario.sql("INSERT INTO producto_venta_frases VALUES(2,1,1)");
             PagoFacturaBackend adaptador = new PagoFacturaBackend();
             PagoYFactura solicitud = pago();
@@ -495,6 +503,7 @@ public class PagoFacturaRegressionTest {
                 JSONObject linea = adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(solicitud)).getJSONArray("lineas").getJSONObject(0);
                 assertEquals(56, linea.getInt("idProducto"));
                 assertEquals("300", linea.getString("idNomenclatura"));
+                assertEquals("CUOTA EXTRA", linea.getString("nombreProducto"));
                 solicitud.getCuotas().get(0).setCorrelativoProducto(99);
                 falla(IllegalArgumentException.class, () -> adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(solicitud)));
             }
@@ -808,8 +817,8 @@ public class PagoFacturaRegressionTest {
             sql("INSERT INTO cuentas_contables_default VALUES(1,'100','200')");
             sql("CREATE TABLE contabilidad_nomenclatura_empresa(IdEmpresa BIGINT,IdNomenclatura VARCHAR(20),Estatus VARCHAR(30))");
             sql("INSERT INTO contabilidad_nomenclatura_empresa VALUES(1,'100','HABILITADA'),(1,'200','HABILITADA'),(1,'300','HABILITADA')");
-            sql("CREATE TABLE producto_venta_empresa(CorrelativoProducto INT,IdProducto INT,IdEmpresa BIGINT,IdNomenclatura VARCHAR(20),InfileTipo VARCHAR(5),Especial INT)");
-            sql("INSERT INTO producto_venta_empresa VALUES(1,55,1,'300','S',0)");
+            sql("CREATE TABLE producto_venta_empresa(CorrelativoProducto INT,IdProducto INT,IdEmpresa BIGINT,IdNomenclatura VARCHAR(20),InfileTipo VARCHAR(5),Especial INT,NombreProducto VARCHAR(100))");
+            sql("INSERT INTO producto_venta_empresa VALUES(1,55,1,'300','S',0,'MANTENIMIENTO')");
             sql("CREATE TABLE producto_venta_frases(CorrelativoProducto INT,Frase INT,Escenario INT)");
             sql("INSERT INTO producto_venta_frases VALUES(1,1,1)");
         }

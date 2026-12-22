@@ -105,6 +105,12 @@ public class EmpleadoCalculoSalarioView extends VerticalLayout implements View {
                 if (planillaDetalleGrid.getSelectedRows() == null) {
                     return;
                 }
+                // Una planilla GENERADA ya tiene cheques y partidas: no se modifica.
+                if (planillaGrid.getSelectedRow() == null
+                        || "GENERADA".equals(String.valueOf(planillaContainer.getContainerProperty(planillaGrid.getSelectedRow(), ESTATUS_PLANILLA).getValue()))) {
+                    Notification.show("La planilla ya fue GENERADA, no se puede modificar.", Notification.Type.WARNING_MESSAGE);
+                    return;
+                }
                 EmpleadoPlanillaExtraForm empleadoPlanillaExtraForm =
                         new EmpleadoPlanillaExtraForm(
                                 event.getItemId(),
@@ -454,6 +460,15 @@ public class EmpleadoCalculoSalarioView extends VerticalLayout implements View {
                 catch(Exception ex11) {
                     Notification.show("LA FECHA DE CHEQUES NO ES CORRECTA, REVISE!!", Notification.Type.ERROR_MESSAGE);
                     fechaChequeDt.focus();
+                    return;
+                }
+                // No generar cheques ni partidas si algún empleado tiene totales que no cuadran.
+                java.util.List<String> descuadres = validarTotalesPlanilla();
+                if (!descuadres.isEmpty()) {
+                    mostrarAvisoLista(
+                            "NO se puede generar: " + descuadres.size() + " empleado(s) con totales que no cuadran",
+                            "Presione CALCULAR y revise antes de generar:",
+                            descuadres);
                     return;
                 }
                 ConfirmDialog.show(UI.getCurrent(), "Confirme:", "Está seguro de generar la planilla ?",
@@ -1494,6 +1509,13 @@ public class EmpleadoCalculoSalarioView extends VerticalLayout implements View {
 
     private void calcularPlanilla() {
 
+        // Al hacer clic otra vez sobre la planilla seleccionada, el Grid la deselecciona
+        // pero el botón CALCULAR sigue habilitado.
+        if (planillaGrid.getSelectedRow() == null) {
+            Notification.show("Por favor seleccione la planilla a calcular.", Notification.Type.WARNING_MESSAGE);
+            return;
+        }
+
         try {
             Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "INICIO - CALCULANDO PLANILLA EMPLEADOS");
 
@@ -1565,6 +1587,11 @@ public class EmpleadoCalculoSalarioView extends VerticalLayout implements View {
             double bonificaciones[] = new double[5];
             double descuentos[] = new double[5];
             Item item;
+            // Empleados que CALCULAR no recalcula (quedan con sus valores anteriores).
+            java.util.List<String> empleadosOmitidos = new java.util.ArrayList<>();
+            // Resultado por empleado recalculado: si cambiaron sus totales o quedaron igual.
+            java.util.List<String> empleadosConCambio = new java.util.ArrayList<>();
+            java.util.List<String> empleadosSinCambio = new java.util.ArrayList<>();
 
             for (Object itemObject : planillaDetalleContainer.getItemIds()) {
 
@@ -1601,7 +1628,9 @@ public class EmpleadoCalculoSalarioView extends VerticalLayout implements View {
                     rsRecords1 = stQuery1.executeQuery(queryString);
 
                     if(rsRecords1.next()) {
-
+                        empleadosOmitidos.add(idProveedor + " " + item.getItemProperty(EMPLEADO).getValue()
+                                + " (ya está en planilla " + rsRecords1.getString("Correlativo")
+                                + " [Id " + rsRecords1.getString("Id") + "] " + rsRecords1.getString("Estatus") + ")");
                         continue;
                     }
 
@@ -1917,6 +1946,11 @@ public class EmpleadoCalculoSalarioView extends VerticalLayout implements View {
 
                     Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "CALCULANDO PLANILLA EMPLEADOS Bonos: b1 " + bonificaciones[0] + " |b2 " + bonificaciones[1] + " |b3 " +  bonificaciones[2] + " |b4 " +  bonificaciones[3] + " |b5 " +  bonificaciones[4] + " |O " + ordinario + " |E "  +  extraOrdinario);
 
+                    // Valores antes de recalcular, para el resumen de cambios.
+                    double ingresosAntes = valorDouble(item, INGRESOS);
+                    double descuentosAntes = valorDouble(item, DESCUENTOS);
+                    double liquidoAntes = valorDouble(item, LIQUIDO);
+
                     // planillaContainer.getContainerProperty(itemId, IDPLANILLA).setValue(rsRecords.getString("Id"));
                     item.getItemProperty(IDEMPLEADO).setValue(idProveedor);
                     item.getItemProperty(EMPLEADO).setValue(rsRecords.getString("Nombre"));
@@ -1977,7 +2011,25 @@ public class EmpleadoCalculoSalarioView extends VerticalLayout implements View {
                     totalPagado += Utileria.round(liquidoRecibir);
                     totalProvisionado += (double)item.getItemProperty(PROVISIONADO).getValue();
 
+                    double ingresosDespues = valorDouble(item, INGRESOS);
+                    double descuentosDespues = valorDouble(item, DESCUENTOS);
+                    double liquidoDespues = valorDouble(item, LIQUIDO);
+                    String empleadoResumen = idProveedor + " " + rsRecords.getString("Nombre");
+                    if (Math.abs(ingresosDespues - ingresosAntes) > 0.005
+                            || Math.abs(descuentosDespues - descuentosAntes) > 0.005
+                            || Math.abs(liquidoDespues - liquidoAntes) > 0.005) {
+                        empleadosConCambio.add(empleadoResumen
+                                + ": ingresos " + Utileria.format(ingresosAntes) + " → " + Utileria.format(ingresosDespues)
+                                + ", líquido " + Utileria.format(liquidoAntes) + " → " + Utileria.format(liquidoDespues));
+                    } else {
+                        empleadosSinCambio.add(empleadoResumen + ": líquido " + Utileria.format(liquidoDespues));
+                    }
+
                 } // no encontro al proveedor/empleado
+                else {
+                    empleadosOmitidos.add(idProveedor + " " + item.getItemProperty(EMPLEADO).getValue()
+                            + " (no encontrado en esta empresa o no aplica anticipo)");
+                }
             } //endfor
 
             planillaContainer.getContainerProperty(planillaGrid.getSelectedRow(), TOTAL_EMPLEADOS_PLANILLA).setValue(planillaDetalleContainer.size());
@@ -1992,6 +2044,21 @@ public class EmpleadoCalculoSalarioView extends VerticalLayout implements View {
                                     planillaContainer.getContainerProperty(planillaGrid.getSelectedRow(), ID_PLANILLA).getValue())));
 
             Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "Fin - CALCULANDO PLANILLA EMPLEADOS");
+
+            Logger.getLogger(this.getClass().getName()).log(Level.INFO, "CALCULANDO PLANILLA EMPLEADOS - con cambio: " + empleadosConCambio);
+            Logger.getLogger(this.getClass().getName()).log(Level.INFO, "CALCULANDO PLANILLA EMPLEADOS - sin cambio: " + empleadosSinCambio);
+            if (!empleadosOmitidos.isEmpty()) {
+                Logger.getLogger(this.getClass().getName()).log(Level.WARNING, "CALCULANDO PLANILLA EMPLEADOS - omitidos: " + empleadosOmitidos);
+            }
+
+            // En pantalla solo se detallan los que cambiaron; sin cambios y omitidos van solo como conteo (detalle en el log).
+            java.util.Map<String, java.util.List<String>> resumen = new java.util.LinkedHashMap<>();
+            resumen.put("CAMBIARON (" + empleadosConCambio.size() + "):", empleadosConCambio);
+            mostrarAvisoSecciones(
+                    "Planilla calculada: " + empleadosConCambio.size() + " cambiaron, "
+                            + empleadosSinCambio.size() + " sin cambios, "
+                            + empleadosOmitidos.size() + " omitidos",
+                    resumen);
 
         } catch (Exception ex) {
             Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "Error al listar tabla CALCULO DE PLANILLA EMPLEADOS : " + ex);
@@ -2142,6 +2209,95 @@ public class EmpleadoCalculoSalarioView extends VerticalLayout implements View {
             ex.printStackTrace();
             Notification.show("ERROR DE BASE DE DATOS : " + ex.getMessage(), Notification.Type.ERROR_MESSAGE);
         }
+    }
+
+    //---------------------------------------------------------------------------------------------------------------------
+    /**
+     * Revisa que, para cada empleado del detalle, INGRESOS sea la suma de sus columnas de ingreso,
+     * DESCUENTOS la suma de sus descuentos y LIQUIDO = INGRESOS - DESCUENTOS (mismas fórmulas de
+     * crearPlanillaDetalle y calcularPlanilla). Devuelve los empleados que no cuadran.
+     */
+    private java.util.List<String> validarTotalesPlanilla() {
+        final double tolerancia = 0.02;
+        java.util.List<String> descuadres = new java.util.ArrayList<>();
+
+        for (Object itemObject : planillaDetalleContainer.getItemIds()) {
+            Item item = planillaDetalleContainer.getItem(itemObject);
+
+            double ingresos = valorDouble(item, INGRESOS);
+            double ingresosEsperados = Utileria.round(
+                    valorDouble(item, SALARIO_DEVENGADO)
+                            + valorDouble(item, EXTRAORDINARIO)
+                            + valorDouble(item, BONO1)
+                            + valorDouble(item, BONO2)
+                            + valorDouble(item, BONO3)
+                            + valorDouble(item, BONO4)
+                            + valorDouble(item, BONO5));
+            double descuentos = valorDouble(item, DESCUENTOS);
+            double descuentosEsperados = Utileria.round(
+                    valorDouble(item, DESCUENTO1)
+                            + valorDouble(item, DESCUENTO2)
+                            + valorDouble(item, DESCUENTO3)
+                            + valorDouble(item, DESCUENTO4)
+                            + valorDouble(item, DESCUENTO5));
+            double liquido = valorDouble(item, LIQUIDO);
+            double liquidoEsperado = Utileria.round(ingresos - descuentos);
+
+            String empleado = item.getItemProperty(IDEMPLEADO).getValue() + " " + item.getItemProperty(EMPLEADO).getValue();
+
+            if (Math.abs(ingresos - ingresosEsperados) > tolerancia) {
+                descuadres.add(empleado + ": ingresos " + ingresos + ", suma de columnas " + ingresosEsperados);
+            }
+            if (Math.abs(descuentos - descuentosEsperados) > tolerancia) {
+                descuadres.add(empleado + ": descuentos " + descuentos + ", suma de columnas " + descuentosEsperados);
+            }
+            if (Math.abs(liquido - liquidoEsperado) > tolerancia) {
+                descuadres.add(empleado + ": líquido " + liquido + ", ingresos - descuentos " + liquidoEsperado);
+            }
+        }
+        return descuadres;
+    }
+
+    private double valorDouble(Item item, String propiedad) {
+        Object valor = item.getItemProperty(propiedad).getValue();
+        return valor == null ? 0.00 : ((Number) valor).doubleValue();
+    }
+
+    /** Aviso que queda en pantalla hasta que el usuario lo cierre; muestra hasta 20 líneas. */
+    private void mostrarAvisoLista(String titulo, String encabezado, java.util.List<String> lineas) {
+        java.util.Map<String, java.util.List<String>> secciones = new java.util.LinkedHashMap<>();
+        secciones.put(encabezado, lineas);
+        mostrarAvisoSecciones(titulo, secciones);
+    }
+
+    /** Igual que mostrarAvisoLista, con varias secciones; cada una muestra hasta 20 líneas y omite las vacías. */
+    private void mostrarAvisoSecciones(String titulo, java.util.Map<String, java.util.List<String>> secciones) {
+        final int maximo = 20;
+        StringBuilder detalle = new StringBuilder();
+        for (java.util.Map.Entry<String, java.util.List<String>> seccion : secciones.entrySet()) {
+            java.util.List<String> lineas = seccion.getValue();
+            if (lineas.isEmpty()) {
+                continue;
+            }
+            if (detalle.length() > 0) {
+                detalle.append("<br><br>");
+            }
+            detalle.append("<b>").append(escaparHtml(seccion.getKey())).append("</b>");
+            for (int i = 0; i < lineas.size() && i < maximo; i++) {
+                detalle.append("<br>").append(escaparHtml(lineas.get(i)));
+            }
+            if (lineas.size() > maximo) {
+                detalle.append("<br>... y ").append(lineas.size() - maximo).append(" más (ver log).");
+            }
+        }
+        Notification aviso = new Notification(titulo, detalle.toString(), Notification.Type.WARNING_MESSAGE, true);
+        aviso.setDelayMsec(-1);
+        aviso.setPosition(Position.MIDDLE_CENTER);
+        aviso.show(Page.getCurrent());
+    }
+
+    private String escaparHtml(String texto) {
+        return texto.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     //---------------------------------------------------------------------------------------------------------------------

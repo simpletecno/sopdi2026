@@ -567,7 +567,7 @@ No se cambian nombres camelCase ni se incorporan alias PascalCase. Se valida la 
 | idCuota | entero opcional | Se conserva en la solicitud; no consulta ni liquida una cuota interna. |
 | numeroCuota | entero opcional | Se conserva; no cambia el orden recibido. |
 | idTransactionItem | string opcional, hasta 128 caracteres | Referencia externa del detalle; no se admiten duplicados en la solicitud. |
-| concepto | string opcional | Descripción; null se normaliza como Cuota. |
+| concepto | string opcional | Descripción; null se normaliza como Cuota. En el DTE la línea se imprime como `NombreProducto - concepto` (solo el concepto si el producto no tiene nombre). |
 | monto | number positivo | Hasta dos decimales; cero, negativo o null provocan 400. No se omiten líneas. |
 | correlativoProducto | entero positivo | Obligatorio con cuotas. Es `CorrelativoProducto` de `producto_venta_empresa` (con `IdEmpresa` de la solicitud y `Especial=0`); acepta número o texto numérico. El producto define la cuenta (`IdNomenclatura`, que debe estar habilitada en `contabilidad_nomenclatura_empresa`), las frases FEL, si es bien o servicio y el `IdProducto` guardado en la partida. Varios productos pueden compartir cuenta: cada correlativo identifica uno solo. |
 | idNomenclatura | — | **Ya no se admite** (desde 2026-12-17). Si se envía, la solicitud se rechaza con 400 y el mensaje pide `correlativoProducto`. |
