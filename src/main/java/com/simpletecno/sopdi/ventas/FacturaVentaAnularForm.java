@@ -5,6 +5,7 @@ import com.simpletecno.sopdi.utilerias.MyEmailMessanger;
 import com.simpletecno.sopdi.SopdiUI;
 import com.simpletecno.sopdi.utilerias.Utileria;
 import com.simpletecno.sopdi.utilerias.Transaccion;
+import com.simpletecno.sopdi.extras.SobranteCuotas;
 import com.simpletecno.sopdi.extras.infile.CertificacionFel;
 import com.simpletecno.sopdi.extras.infile.CertificadoFelRepositorio;
 import com.simpletecno.sopdi.extras.infile.InfileClient;
@@ -140,6 +141,34 @@ public class FacturaVentaAnularForm extends Window {
         setContent(mainLayout);
     }
 
+    /**
+     * Factura de cuota: toma la boleta de las filas fuera de anticipos (con el sobrante repartido, la factura tiene
+     * filas de anticipos con el CodigoCC de varias boletas) y no deja anular si el sobrante de esa boleta ya lo usó
+     * otro documento, porque al borrar la boleta ese documento quedaría huérfano.
+     */
+    private boolean validacionCuota(String codigoFactura) {
+        try {
+            Connection cnx = ((SopdiUI) mainUI).databaseProvider.getCurrentConnection();
+            String boleta = SobranteCuotas.boletaDeFacturaCuota(cnx, empresaId, codigoFactura,
+                    ((SopdiUI) mainUI).cuentasContablesDefault.getAnticiposClientes());
+            if (boleta == null) {
+                Notification.show("No se encontró la boleta de esta factura de cuota; no se puede anular, avise.", Notification.Type.WARNING_MESSAGE);
+                return false;
+            }
+            String usa = SobranteCuotas.facturaQueUsaBoleta(cnx, empresaId, boleta, codigoFactura);
+            if (usa != null) {
+                Notification.show("El sobrante de este pago ya se usó en el documento " + usa + "; anule primero ese.", Notification.Type.WARNING_MESSAGE);
+                return false;
+            }
+            codigoCC = boleta;
+            return true;
+        } catch (SQLException ex) {
+            Logger.getLogger(this.getClass().getName()).log(Level.SEVERE, "Error al validar la boleta de la factura de cuota " + codigoFactura, ex);
+            Notification.show("No se pudo validar la boleta de la factura de cuota: " + ex.getMessage(), Notification.Type.ERROR_MESSAGE);
+            return false;
+        }
+    }
+
     private boolean validacion(String codigoPartida){
 
         Statement stQuery;
@@ -201,6 +230,7 @@ public class FacturaVentaAnularForm extends Window {
     }
 
     private void anularDocumento(String codgioPartida, String tipoDocumento) {
+        if(cuota == 1 && !validacionCuota(codgioPartida)) return;
         if(!validacion(codgioPartida)) return;
 
         Statement stQuery;

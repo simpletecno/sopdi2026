@@ -131,7 +131,10 @@ public class PagoYFactura {
         @Schema(description = "Monto de la cuota", example = "112.00")
         private BigDecimal monto;
 
-        @Schema(description = "Código de nomenclatura contable", example = "5111-01")
+        @Schema(description = "CorrelativoProducto del producto de venta de la empresa; define la cuenta contable, las frases FEL y si es bien o servicio", example = "64", requiredMode = Schema.RequiredMode.REQUIRED)
+        private Integer correlativoProducto;
+
+        @Schema(description = "Ya no se admite: usar correlativoProducto", deprecated = true, hidden = true)
         private String idNomenclatura;
 
         public Long getIdCuota() {
@@ -164,6 +167,14 @@ public class PagoYFactura {
 
         public void setMonto(BigDecimal monto) {
             this.monto = monto;
+        }
+
+        public Integer getCorrelativoProducto() {
+            return correlativoProducto;
+        }
+
+        public void setCorrelativoProducto(Integer correlativoProducto) {
+            this.correlativoProducto = correlativoProducto;
         }
 
         public String getIdNomenclatura() {

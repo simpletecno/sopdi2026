@@ -79,15 +79,18 @@ public final class PagoFacturaValidacion {
                     throw new IllegalArgumentException("cuotas no admite elementos nulos");
                 }
                 BigDecimal monto = dinero(cuota.getMonto());
-                if (cuota.getIdNomenclatura() == null || cuota.getIdNomenclatura().isBlank()) {
-                    throw new IllegalArgumentException("Cada cuota requiere idNomenclatura");
+                if (cuota.getIdNomenclatura() != null) {
+                    throw new IllegalArgumentException("idNomenclatura ya no se admite: cada cuota debe enviar correlativoProducto");
+                }
+                if (cuota.getCorrelativoProducto() == null || cuota.getCorrelativoProducto() <= 0) {
+                    throw new IllegalArgumentException("Cada cuota requiere correlativoProducto positivo");
                 }
                 String referenciaDetalle = referencia(cuota.getIdTransactionItem());
                 if (referenciaDetalle != null && !referenciasDetalle.add(referenciaDetalle)) {
                     throw new IllegalArgumentException("idTransactionItem duplicado");
                 }
                 lineas.put(new JSONObject().put("concepto", cuota.getConcepto() == null ? "Cuota" : cuota.getConcepto())
-                        .put("monto", monto).put("idNomenclatura", cuota.getIdNomenclatura())
+                        .put("monto", monto).put("correlativoProducto", cuota.getCorrelativoProducto())
                         .put("idCuota", cuota.getIdCuota()).put("numeroCuota", cuota.getNumeroCuota()).put("idTransactionItem", referenciaDetalle));
                 suma = suma.add(monto);
             }

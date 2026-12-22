@@ -168,7 +168,15 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
     public JSONObject preparar(Connection conexion, JSONObject solicitud) throws Exception {
         long id = solicitud.getLong("idEmpresa");
         JSONObject datosEmpresa = consultarRegistroUnico(conexion, "SELECT * FROM contabilidad_empresa WHERE IdEmpresa=?", id);
-        for (String nombreCampo : Arrays.asList("InfileUsuarioApi", "InfileLlaveApi", "InfileUsuarioFirma", "InfileLlaveFirma", "Nit", "Empresa")) {
+        // Modo de certificación (api_fel_prueba). Queda congelado en el snapshot.
+        FelPrueba.Configuracion prueba = FelPrueba.leer(conexion, id);
+        List<String> obligatorios = new ArrayList<>(Arrays.asList("Nit", "Empresa"));
+        if (prueba.modo == FelPrueba.Modo.REAL) {
+            obligatorios.addAll(0, Arrays.asList("InfileUsuarioApi", "InfileLlaveApi", "InfileUsuarioFirma", "InfileLlaveFirma"));
+        } else if (prueba.modo == FelPrueba.Modo.PRUEBA) {
+            prueba.exigirCompleta();
+        }
+        for (String nombreCampo : obligatorios) {
             if (texto(datosEmpresa, nombreCampo).isBlank()) {
                 throw new IllegalArgumentException("Configuración FEL incompleta: " + nombreCampo);
             }
@@ -184,7 +192,11 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
         for (String propiedad : Arrays.asList("usuarioApi", "llaveApi", "usuarioFirma", "llaveFirma")) {
             datosEmisor.remove(propiedad);
         }
-        JSONObject datosFiscales = new JSONObject().put("idEmpresa", id).put("emisor", datosEmisor).put("cliente", cliente)
+        if (prueba.modo == FelPrueba.Modo.PRUEBA) {
+            // Las credenciales de prueba están registradas con su propio NIT emisor.
+            datosEmisor.put("nit", prueba.nit);
+        }
+        JSONObject datosFiscales = new JSONObject().put("idEmpresa", id).put("modoFel", prueba.modo.name()).put("emisor", datosEmisor).put("cliente", cliente)
                 .put("tipoFel", tipo).put("tipoContable", "RDON".equals(tipo) ? "RECIBO CONTABLE VENTA" : "FACTURA VENTA")
                 .put("cuentaClientes", texto(cuentas, "Clientes")).put("cuentaIva", texto(cuentas, "IvaPorPagar"))
                 .put("fecha", solicitud.getString("fecha")).put("monto", solicitud.getBigDecimal("monto"))
@@ -199,7 +211,7 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
         BigDecimal iva = CERO;
         for (int i = 0; i < entradas.length(); i++) {
             JSONObject entrada = entradas.getJSONObject(i);
-            JSONObject configuracion = producto(conexion, id, entrada.optString("idNomenclatura", null));
+            JSONObject configuracion = producto(conexion, id, entrada.has("correlativoProducto") ? entrada.getInt("correlativoProducto") : null);
             String idNomenclatura = configuracion.getString("idNomenclatura");
             cuenta(conexion, id, idNomenclatura);
             JSONObject frases = configuracion.getJSONObject("frases");
@@ -212,7 +224,8 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
             BigDecimal base = CalculoFiscal.base(monto, exento);
             BigDecimal impuesto = CalculoFiscal.iva(monto, exento);
             lineas.put(new JSONObject(PagoFacturaValidacion.canonico(entrada)).put("idNomenclatura", idNomenclatura)
-                    .put("idProducto", configuracion.opt("idProducto")).put("bienOServicio", configuracion.getString("bienOServicio"))
+                    .put("idProducto", configuracion.opt("idProducto")).put("nombreProducto", configuracion.optString("nombreProducto", ""))
+                    .put("bienOServicio", configuracion.getString("bienOServicio"))
                     .put("frases", frases).put("base", base).put("iva", impuesto));
             iva = iva.add(impuesto);
         }
@@ -222,18 +235,19 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
         return datosFiscales.put("lineas", lineas).put("iva", iva);
     }
 
-    private static JSONObject producto(Connection conexion, long empresa, String nomenclatura) throws Exception {
+    // Con correlativoProducto se usa ese producto; sin cuotas, el único producto de venta de la empresa.
+    private static JSONObject producto(Connection conexion, long empresa, Integer correlativoProducto) throws Exception {
         String sql =
-                "SELECT pve.CorrelativoProducto,pve.IdProducto,pve.IdNomenclatura,pve.InfileTipo,pvf.Frase,pvf.Escenario"
+                "SELECT pve.CorrelativoProducto,pve.IdProducto,pve.NombreProducto,pve.IdNomenclatura,pve.InfileTipo,pvf.Frase,pvf.Escenario"
                         + " FROM producto_venta_empresa pve"
                         + " LEFT"
                         + " JOIN producto_venta_frases pvf ON pvf.CorrelativoProducto=pve.CorrelativoProducto"
                         + " WHERE pve.IdEmpresa=? AND pve.Especial=0"
-                + (nomenclatura == null ? "" : " AND CAST(pve.IdNomenclatura AS CHAR)=?");
+                + (correlativoProducto == null ? "" : " AND pve.CorrelativoProducto=?");
         try (PreparedStatement sentencia = conexion.prepareStatement(sql)) {
             sentencia.setLong(1, empresa);
-            if (nomenclatura != null) {
-                sentencia.setString(2, nomenclatura);
+            if (correlativoProducto != null) {
+                sentencia.setInt(2, correlativoProducto);
             }
             try (ResultSet resultado = sentencia.executeQuery()) {
                 JSONObject configuracion = null;
@@ -242,7 +256,7 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
                 while (resultado.next()) {
                     String configuracionActual = resultado.getString("CorrelativoProducto");
                     if (configuracion != null && !Objects.equals(correlativo, configuracionActual)) {
-                        throw new IllegalArgumentException("Producto ambiguo: indique una nomenclatura con configuración única");
+                        throw new IllegalArgumentException("Producto ambiguo: envíe cuotas con correlativoProducto");
                     }
                     if (configuracion == null) {
                         correlativo = configuracionActual;
@@ -254,7 +268,8 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
                         if (idNomenclatura == null || idNomenclatura.isBlank()) {
                             throw new IllegalArgumentException("Producto sin nomenclatura");
                         }
-                        configuracion = new JSONObject().put("idNomenclatura", idNomenclatura).put("idProducto", resultado.getObject("IdProducto")).put("bienOServicio", bien);
+                        configuracion = new JSONObject().put("idNomenclatura", idNomenclatura).put("idProducto", resultado.getObject("IdProducto")).put("bienOServicio", bien)
+                                .put("nombreProducto", resultado.getString("NombreProducto") == null ? "" : resultado.getString("NombreProducto"));
                     }
                     int frase = resultado.getInt("Frase");
                     int escenario = resultado.getInt("Escenario");
@@ -267,11 +282,19 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
                     }
                 }
                 if (configuracion == null) {
-                    throw new IllegalArgumentException("Producto FEL no configurado para la nomenclatura");
+                    throw new IllegalArgumentException(correlativoProducto == null
+                            ? "Producto FEL no configurado"
+                            : "Producto FEL no configurado: correlativoProducto " + correlativoProducto);
                 }
                 return configuracion.put("frases", frases);
             }
         }
+    }
+
+    // Descripción de la línea del DTE: nombre del producto antes del concepto enviado por el cliente de la API.
+    static String descripcionLinea(String nombreProducto, String concepto) {
+        String nombre = nombreProducto == null ? "" : nombreProducto.trim();
+        return nombre.isEmpty() ? concepto : nombre + " - " + concepto;
     }
 
     public String folio(Connection conexion, JSONObject solicitud) {
@@ -279,29 +302,53 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
     }
 
     public CertificacionResultado certificar(JSONObject datosFiscales, String codigo) throws Exception {
+        String modo = datosFiscales.optString("modoFel", "REAL");
+        if ("SIMULADO".equals(modo)) {
+            // Sin ninguna comunicación con INFILE.
+            return FelPrueba.certificadoSimulado(codigo);
+        }
         Emisor emisor = JSON.readValue(datosFiscales.getJSONObject("emisor").toString(), Emisor.class);
         // Las credenciales quedan fuera del registro de la operación.
-        JSONObject configuracionActual;
-        try (Connection conexion = DbHelper.getConnection()) {
-            configuracionActual = consultarRegistroUnico(conexion,
-                    "SELECT InfileUsuarioApi,InfileLlaveApi,InfileUsuarioFirma,InfileLlaveFirma"
-                            + " FROM contabilidad_empresa"
-                            + " WHERE IdEmpresa=?", datosFiscales.getLong("idEmpresa"));
-        }
-        for (String nombreCampo : Arrays.asList("InfileUsuarioApi", "InfileLlaveApi", "InfileUsuarioFirma", "InfileLlaveFirma")) {
-            if (texto(configuracionActual, nombreCampo).isBlank()) {
+        if ("PRUEBA".equals(modo)) {
+            FelPrueba.Configuracion prueba;
+            try (Connection conexion = DbHelper.getConnection()) {
+                prueba = FelPrueba.leer(conexion, datosFiscales.getLong("idEmpresa"));
+            }
+            if (prueba.modo != FelPrueba.Modo.PRUEBA) {
                 return new CertificacionResultado(CertificacionResultado.Tipo.LOCAL, null);
             }
+            try {
+                prueba.exigirCompleta();
+            } catch (IllegalArgumentException incompleta) {
+                return new CertificacionResultado(CertificacionResultado.Tipo.LOCAL, null);
+            }
+            emisor.setUsuarioApi(prueba.usuarioApi);
+            emisor.setLlaveApi(prueba.llaveApi);
+            emisor.setUsuarioFirma(prueba.usuarioFirma);
+            emisor.setLlaveFirma(prueba.llaveFirma);
+        } else {
+            JSONObject configuracionActual;
+            try (Connection conexion = DbHelper.getConnection()) {
+                configuracionActual = consultarRegistroUnico(conexion,
+                        "SELECT InfileUsuarioApi,InfileLlaveApi,InfileUsuarioFirma,InfileLlaveFirma"
+                                + " FROM contabilidad_empresa"
+                                + " WHERE IdEmpresa=?", datosFiscales.getLong("idEmpresa"));
+            }
+            for (String nombreCampo : Arrays.asList("InfileUsuarioApi", "InfileLlaveApi", "InfileUsuarioFirma", "InfileLlaveFirma")) {
+                if (texto(configuracionActual, nombreCampo).isBlank()) {
+                    return new CertificacionResultado(CertificacionResultado.Tipo.LOCAL, null);
+                }
+            }
+            emisor.setUsuarioApi(texto(configuracionActual, "InfileUsuarioApi"));
+            emisor.setLlaveApi(texto(configuracionActual, "InfileLlaveApi"));
+            emisor.setUsuarioFirma(texto(configuracionActual, "InfileUsuarioFirma"));
+            emisor.setLlaveFirma(texto(configuracionActual, "InfileLlaveFirma"));
         }
-        emisor.setUsuarioApi(texto(configuracionActual, "InfileUsuarioApi"));
-        emisor.setLlaveApi(texto(configuracionActual, "InfileLlaveApi"));
-        emisor.setUsuarioFirma(texto(configuracionActual, "InfileUsuarioFirma"));
-        emisor.setLlaveFirma(texto(configuracionActual, "InfileLlaveFirma"));
         List<Producto> productos = new ArrayList<>();
         JSONArray lineas = datosFiscales.getJSONArray("lineas");
         for (int i = 0; i < lineas.length(); i++) {
             JSONObject linea = lineas.getJSONObject(i);
-            Producto producto = new Producto(linea.getString("concepto"), linea.getBigDecimal("monto"), 1, linea.optString("comentario", ""), linea.getString("bienOServicio"));
+            Producto producto = new Producto(descripcionLinea(linea.optString("nombreProducto", ""), linea.getString("concepto")), linea.getBigDecimal("monto"), 1, linea.optString("comentario", ""), linea.getString("bienOServicio"));
             JSONObject frases = linea.getJSONObject("frases");
             for (String nombreCampo : frases.keySet()) {
                 producto.agregarFrase(Integer.parseInt(nombreCampo), frases.getInt(nombreCampo));
@@ -451,6 +498,17 @@ public final class PagoFacturaBackend implements PagoFacturaService.Backend {
             }
             sentencia.executeUpdate();
         }
+    }
+
+    @Override
+    public String pdf(PagoFacturaStore.Operacion operacion, String uuid) {
+        JSONObject datosFiscales = operacion.snapshot;
+        if (datosFiscales != null && "SIMULADO".equals(datosFiscales.optString("modoFel"))) {
+            // No se descarga de INFILE: se genera un PDF marcado como simulado.
+            return FelPrueba.pdfSimulado(operacion.codigo, uuid,
+                    datosFiscales.getJSONObject("cliente").optString("nombre", ""), datosFiscales.optBigDecimal("monto", null));
+        }
+        return pdf(uuid);
     }
 
     public String pdf(String uuid) {

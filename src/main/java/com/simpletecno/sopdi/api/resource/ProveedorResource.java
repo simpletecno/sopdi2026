@@ -4,12 +4,12 @@ import com.simpletecno.sopdi.api.DbHelper;
 import com.simpletecno.sopdi.api.model.Proveedor;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.parameters.RequestBody;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
@@ -25,6 +25,10 @@ import java.util.List;
 @Consumes(MediaType.APPLICATION_JSON)
 @Tag(name = "Proveedores", description = "CRUD de la tabla proveedor")
 @SecurityRequirement(name = "ApiKeyAuth")
+@ApiResponses({
+        @ApiResponse(responseCode = "401", description = "API key no válida"),
+        @ApiResponse(responseCode = "500", description = "Error de base de datos")
+})
 public class ProveedorResource {
 
     // ─── GET /proveedores ────────────────────────────────────────────────────
@@ -33,20 +37,15 @@ public class ProveedorResource {
     @Operation(
         summary = "Listar proveedores",
         description = "Retorna todos los proveedores. Filtrado opcional por nombre o NIT.",
-        parameters = {
-            @Parameter(name = "buscar",  in = ParameterIn.QUERY, description = "Texto libre en Nombre o NIT"),
-            @Parameter(name = "pagina",  in = ParameterIn.QUERY, description = "Número de página (desde 1)", schema = @Schema(defaultValue = "1")),
-            @Parameter(name = "tamano",  in = ParameterIn.QUERY, description = "Registros por página",        schema = @Schema(defaultValue = "50"))
-        },
         responses = {
             @ApiResponse(responseCode = "200", description = "Lista de proveedores",
                 content = @Content(array = @ArraySchema(schema = @Schema(implementation = Proveedor.class))))
         }
     )
     public Response listar(
-            @QueryParam("buscar") String buscar,
-            @QueryParam("pagina") @DefaultValue("1")  int pagina,
-            @QueryParam("tamano") @DefaultValue("50") int tamano) {
+            @QueryParam("buscar") @Parameter(description = "Texto libre en Nombre o NIT") String buscar,
+            @QueryParam("pagina") @DefaultValue("1")  @Parameter(description = "Número de página (desde 1)") int pagina,
+            @QueryParam("tamano") @DefaultValue("50") @Parameter(description = "Registros por página (1 a 500; fuera de rango se usa 50)") int tamano) {
 
         if (pagina < 1) pagina = 1;
         if (tamano < 1 || tamano > 500) tamano = 50;
@@ -163,10 +162,13 @@ public class ProveedorResource {
     @Path("/{id}")
     @Operation(
         summary = "Actualizar proveedor",
+        description = "Reemplaza el registro completo: los campos que no se envíen se guardan vacíos (texto) o false (indicadores). "
+                + "No modifica codigo ni esSujetoRetencionDefinitivaISR aunque se envíen.",
         requestBody = @RequestBody(required = true,
             content = @Content(schema = @Schema(implementation = Proveedor.class))),
         responses = {
-            @ApiResponse(responseCode = "200", description = "Actualizado"),
+            @ApiResponse(responseCode = "200", description = "Actualizado",
+                content = @Content(schema = @Schema(implementation = Proveedor.class))),
             @ApiResponse(responseCode = "404", description = "No encontrado")
         }
     )

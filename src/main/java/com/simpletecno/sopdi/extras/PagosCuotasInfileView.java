@@ -999,7 +999,8 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
 
             insertarProveedorCuentaCorriente(conn, proveedorCbx, tipoDocumento);
 
-            BigDecimal saldo = toMoney(montoBoletaTxt.getDoubleValueDoNotThrow()).add(anticiposPendientes(proveedorCbx, conn));
+            List<SobranteCuotas.SaldoBoleta> boletasConSaldo = boletasConSaldo(proveedorCbx, conn);
+            BigDecimal saldo = toMoney(montoBoletaTxt.getDoubleValueDoNotThrow()).add(SobranteCuotas.total(boletasConSaldo));
             BigDecimal saldoSobrante = saldo.subtract(toMoney(montoTotal));
 
             if(aplicaRetencionIva) {
@@ -1010,7 +1011,15 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
                 saldoSobrante = BigDecimal.ZERO;
             }
 
-            insertarPartidasContables(conn, proveedorCbx, tipoDocumento, saldo, toMoney(saldoSobrante));
+            // El sobrante consumido se carga al CodigoCC de la boleta que lo originó; con retención de IVA solo se
+            // reparte la parte en efectivo y la porción retenida queda en la boleta nueva.
+            BigDecimal montoAConsumir = aplicaRetencionIva
+                    ? toMoney(toMoney(montoTotal).multiply(BigDecimal.ONE.subtract(BD_FACTOR_IVA_RETENIDO)))
+                    : toMoney(montoTotal);
+            List<SobranteCuotas.Consumo> consumos = SobranteCuotas.repartir(boletasConSaldo, montoAConsumir,
+                    toMoney(montoTotal), codigoPartidaAnticipo);
+
+            insertarPartidasContables(conn, proveedorCbx, tipoDocumento, saldo, toMoney(saldoSobrante), consumos);
             updateCuota(conn);
 
             conn.commit();
@@ -1082,7 +1091,8 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
         }
     }
 
-    private void insertarPartidasContables(Connection conn, ComboBox proveedorCbx, String tipoDocumento, BigDecimal saldo, BigDecimal saldoSobrante) throws SQLException {
+    private void insertarPartidasContables(Connection conn, ComboBox proveedorCbx, String tipoDocumento, BigDecimal saldo, BigDecimal saldoSobrante,
+                                           List<SobranteCuotas.Consumo> consumos) throws SQLException {
         List<PartidaContable> partidas = new ArrayList<>();
         BigDecimal montoBoleta = toMoney(montoBoletaTxt.getDoubleValueDoNotThrow());
         BigDecimal montoTotalBd = toMoney(montoTotal);
@@ -1118,9 +1128,11 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
             }
         }
 
-        partidas.add(crearPartida(proveedorCbx, codigoPartidaCuota, codigoPartidaAnticipo, tipoDocumento, tiposProductos,
-                fechaDocumentoVenta, ((SopdiUI) mainUI).cuentasContablesDefault.getAnticiposClientes(), montoTotalBd,
-                montoTotalBd, BigDecimal.ZERO, saldoSobrante, descripcionCuota, true, 1, null, serieInfile(), String.valueOf(infileClient.getNumero())));
+        for (SobranteCuotas.Consumo consumo : consumos) {
+            partidas.add(crearPartida(proveedorCbx, codigoPartidaCuota, consumo.codigoCC, tipoDocumento, tiposProductos,
+                    fechaDocumentoVenta, ((SopdiUI) mainUI).cuentasContablesDefault.getAnticiposClientes(), montoTotalBd,
+                    consumo.monto, BigDecimal.ZERO, saldoSobrante, descripcionCuota, true, 1, null, serieInfile(), String.valueOf(infileClient.getNumero())));
+        }
 
         if(((SopdiUI) UI.getCurrent()).cuentasContablesDefault.getIvaPorPagar() != null && !esRegimenExento()) {
             partidas.add(crearPartida(proveedorCbx, codigoPartidaCuota, codigoPartidaAnticipo, tipoDocumento, tiposProductos,
@@ -1151,9 +1163,10 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             for (PartidaContable partida : partidas) {
                 bindPartida(ps, partida);
-                ps.addBatch();
+                // Fila por fila y no executeBatch: el driver MariaDB 3.5.8 falla en modo bulk
+                // (ArrayIndexOutOfBoundsException en processBulkResult). Va dentro de la transaccion.
+                ps.executeUpdate();
             }
-            ps.executeBatch();
         }
     }
 
@@ -1261,31 +1274,20 @@ public class PagosCuotasInfileView extends VerticalLayout implements View {
                 ps.setString(3, Utileria.getFechaYYYYMMDD_1(fechaDt.getValue()));
                 ps.setString(4, codigoPartidaCuota);
                 ps.setObject(5, cuotasPendientesContainer.getContainerProperty(itemId, ID_CUOTA).getValue());
-                ps.addBatch();
+                ps.executeUpdate(); // sin executeBatch: ver insertarPartidasContables
             }
-            ps.executeBatch();
         }
     }
 
     private BigDecimal anticiposPendientes(ComboBox proveedorCbx, Connection conn) throws SQLException {
-        String queryString = "SELECT Saldo " +
-                "FROM contabilidad_partida " +
-                "WHERE IdProveedor = ? " +
-                "AND IdNomenclatura = ? " +
-                "AND TipoDocumento in ('FACTURA VENTA', 'RECIBO CONTABLE VENTA') " +
-                "AND IdEmpresa = ? " +
-                "ORDER BY IdPartida DESC " + // ultima partida insertada: su Saldo ya trae aplicado el pago anterior
-                "LIMIT 1";
+        return toMoney(SobranteCuotas.total(boletasConSaldo(proveedorCbx, conn)));
+    }
 
-        try (PreparedStatement pstQuery = conn.prepareStatement(queryString)) {
-            pstQuery.setObject(1, getProveedorProperty(proveedorCbx, ID_PROVEEDOR));
-            pstQuery.setObject(2, ((SopdiUI)mainUI).cuentasContablesDefault.getAnticiposClientes());
-            pstQuery.setString(3, ((SopdiUI)mainUI).sessionInformation.getStrAccountingCompanyId());
-
-            try (ResultSet rsRecords1 = pstQuery.executeQuery()) {
-                return rsRecords1.next() ? toMoney(rsRecords1.getDouble("Saldo")) : BigDecimal.ZERO;
-            }
-        }
+    private List<SobranteCuotas.SaldoBoleta> boletasConSaldo(ComboBox proveedorCbx, Connection conn) throws SQLException {
+        return SobranteCuotas.boletasConSaldo(conn,
+                ((SopdiUI) mainUI).sessionInformation.getStrAccountingCompanyId(),
+                getProveedorProperty(proveedorCbx, ID_PROVEEDOR),
+                ((SopdiUI) mainUI).cuentasContablesDefault.getAnticiposClientes());
     }
 
     private void calcularCuotasAPagar(BigDecimal montoSobrante) {

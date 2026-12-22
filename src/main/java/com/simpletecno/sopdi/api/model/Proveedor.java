@@ -1,10 +1,12 @@
 package com.simpletecno.sopdi.api.model;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class Proveedor {
 
+    @Schema(accessMode = Schema.AccessMode.READ_ONLY, description = "Asignado por la base de datos")
     private Long id;
     private String codigo;
     private String codigoAnterior;

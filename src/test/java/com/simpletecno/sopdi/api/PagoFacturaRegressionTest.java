@@ -24,7 +24,7 @@ public class PagoFacturaRegressionTest {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private static PagoYFactura pago() throws Exception {
-        return JSON.readValue("{\"idEmpresa\":1,\"idProveedor\":\"007\",\"monto\":112,\"fecha\":\"2026-11-18\",\"numeroComprobante\":\"COMP-1\",\"idTransaction\":\"tx-1\",\"cuotas\":[{\"concepto\":\"Mantenimiento\",\"monto\":112,\"idNomenclatura\":\"300\",\"idTransactionItem\":\"item-1\"}]}", PagoYFactura.class);
+        return JSON.readValue("{\"idEmpresa\":1,\"idProveedor\":\"007\",\"monto\":112,\"fecha\":\"2026-11-18\",\"numeroComprobante\":\"COMP-1\",\"idTransaction\":\"tx-1\",\"cuotas\":[{\"concepto\":\"Mantenimiento\",\"monto\":112,\"correlativoProducto\":1,\"idTransactionItem\":\"item-1\"}]}", PagoYFactura.class);
     }
 
     private static JSONObject certificado(String codigo) {
@@ -99,6 +99,23 @@ public class PagoFacturaRegressionTest {
         assertEquals(CertificacionResultado.Tipo.INDETERMINADA, CertificacionResultado.analizar("{\"resultado\":true}", 200, true).tipo);
         assertEquals(CertificacionResultado.Tipo.RECHAZADA, CertificacionResultado.analizar("{\"resultado\":false,\"cantidad_errores\":1,\"descripcion_errores\":[{}]}", 200, true).tipo);
         assertEquals(CertificacionResultado.Tipo.CERTIFICADA, CertificacionResultado.analizar(certificado("1").toString(), 200, true).tipo);
+    }
+
+    @Test
+    public void mensajeLlevaPrefijoDelModo() {
+        PagoFacturaStore.Operacion operacion = new PagoFacturaStore.Operacion();
+        operacion.estado = "PREPARADA";
+        operacion.mensaje = "Preparada para certificar";
+        operacion.snapshot = new JSONObject().put("modoFel", "SIMULADO");
+        assertEquals("[SIMULADO] Preparada para certificar", operacion.publico().get("mensaje"));
+        operacion.snapshot = new JSONObject().put("modoFel", "PRUEBA");
+        assertEquals("[PRUEBA] Preparada para certificar", operacion.publico().get("mensaje"));
+        operacion.snapshot = new JSONObject().put("modoFel", "REAL");
+        assertEquals("Preparada para certificar", operacion.publico().get("mensaje"));
+        operacion.snapshot = new JSONObject();
+        assertEquals("Preparada para certificar", operacion.publico().get("mensaje"));
+        operacion.snapshot = null;
+        assertEquals("Preparada para certificar", operacion.publico().get("mensaje"));
     }
 
     @Test
@@ -311,6 +328,105 @@ public class PagoFacturaRegressionTest {
     }
 
     @Test
+    public void simuladoCompletaSinInfileEnMariaDb() throws Exception {
+        try (Fixture escenario = new Fixture()) {
+            Assume.assumeTrue(escenario.maria);
+            escenario.configurar();
+            escenario.crearFelPrueba();
+            escenario.sql("INSERT INTO api_fel_prueba (IdEmpresa, Modo) VALUES (1, 'SIMULADO')");
+            // SIMULADO no exige las credenciales reales de la empresa.
+            escenario.sql("UPDATE contabilidad_empresa SET InfileUsuarioApi=''");
+            escenario.backend.real = true;
+            PagoFacturaService.Respuesta respuesta = escenario.service.enviar(pago(), "key", 1L);
+            assertEquals(200, respuesta.http);
+            assertEquals("COMPLETADA", respuesta.datos.get("estado"));
+            assertEquals("SIMULADO", respuesta.datos.get("serie"));
+            assertTrue(((String) respuesta.datos.get("mensaje")).startsWith("[SIMULADO] "));
+            byte[] pdf = Base64.getDecoder().decode((String) respuesta.datos.get("pdfBase64"));
+            assertEquals("%PDF-", new String(pdf, 0, 5, StandardCharsets.ISO_8859_1));
+            assertEquals(3, escenario.count("contabilidad_partida"));
+            assertEquals(1, escenario.count("certificado_fel_infile"));
+            PagoFacturaService.Respuesta repetida = escenario.nuevo().enviar(pago(), "key", 1L);
+            assertEquals(200, repetida.http);
+            assertEquals(respuesta.datos.get("uuid"), repetida.datos.get("uuid"));
+            assertTrue(repetida.datos.containsKey("pdfBase64"));
+            assertEquals(1, escenario.count("certificado_fel_infile"));
+        }
+    }
+
+    @Test
+    public void pruebaIncompletaNoConsumeFolioEnMariaDb() throws Exception {
+        try (Fixture escenario = new Fixture()) {
+            Assume.assumeTrue(escenario.maria);
+            escenario.configurar();
+            escenario.crearFelPrueba();
+            escenario.sql("INSERT INTO api_fel_prueba (IdEmpresa, Modo, Nit) VALUES (1, 'PRUEBA', '92000')");
+            escenario.backend.real = true;
+            PagoFacturaService.Respuesta respuesta = escenario.service.enviar(pago(), "key", 1L);
+            assertEquals(400, respuesta.http);
+            assertEquals("Configuración FEL de prueba incompleta: UsuarioApi", respuesta.datos.get("error"));
+            assertEquals(0, escenario.count("api_pago_factura_operacion"));
+            assertEquals(0, escenario.folio());
+        }
+    }
+
+    @Test
+    public void modoInvalidoEs400EnMariaDb() throws Exception {
+        try (Fixture escenario = new Fixture()) {
+            Assume.assumeTrue(escenario.maria);
+            escenario.configurar();
+            escenario.crearFelPrueba();
+            escenario.sql("INSERT INTO api_fel_prueba (IdEmpresa, Modo) VALUES (1, 'OTRO')");
+            escenario.backend.real = true;
+            PagoFacturaService.Respuesta respuesta = escenario.service.enviar(pago(), "key", 1L);
+            assertEquals(400, respuesta.http);
+            assertEquals("Configuración FEL de prueba inválida: Modo", respuesta.datos.get("error"));
+            assertEquals(0, escenario.count("api_pago_factura_operacion"));
+            assertEquals(0, escenario.folio());
+        }
+    }
+
+    @Test
+    public void modoQuedaCongeladoEnLaOperacionEnMariaDb() throws Exception {
+        try (Fixture escenario = new Fixture()) {
+            Assume.assumeTrue(escenario.maria);
+            escenario.configurar();
+            escenario.crearFelPrueba();
+            escenario.sql("INSERT INTO api_fel_prueba (IdEmpresa, Modo) VALUES (1, 'SIMULADO')");
+            PagoFacturaBackend adaptador = new PagoFacturaBackend();
+            JSONObject datosFiscales;
+            try (Connection conexion = escenario.abrir()) {
+                datosFiscales = adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(pago()));
+            }
+            assertEquals("SIMULADO", datosFiscales.getString("modoFel"));
+            escenario.sql("DELETE FROM api_fel_prueba");
+            CertificacionResultado resultado = adaptador.certificar(datosFiscales, "1202611180001");
+            assertEquals(CertificacionResultado.Tipo.CERTIFICADA, resultado.tipo);
+            assertEquals("SIMULADO", new JSONObject(resultado.respuesta).getString("serie"));
+        }
+    }
+
+    @Test
+    public void pruebaUsaNitDePruebaEnMariaDb() throws Exception {
+        try (Fixture escenario = new Fixture()) {
+            Assume.assumeTrue(escenario.maria);
+            escenario.configurar();
+            escenario.crearFelPrueba();
+            escenario.sql("INSERT INTO api_fel_prueba (IdEmpresa, Modo, Nit, UsuarioApi, LlaveApi, UsuarioFirma, LlaveFirma)"
+                    + " VALUES (1, 'PRUEBA', '920000001', 'usuario-ficticio', 'llave-ficticia', 'firma-ficticia', 'llavefirma-ficticia')");
+            // PRUEBA no exige las credenciales reales de la empresa.
+            escenario.sql("UPDATE contabilidad_empresa SET InfileLlaveApi=''");
+            try (Connection conexion = escenario.abrir()) {
+                JSONObject datosFiscales = new PagoFacturaBackend().preparar(conexion, PagoFacturaValidacion.solicitud(pago()));
+                assertEquals("PRUEBA", datosFiscales.getString("modoFel"));
+                assertEquals("920000001", datosFiscales.getJSONObject("emisor").getString("nit"));
+                assertFalse(datosFiscales.toString().contains("ficticia"));
+                assertFalse(datosFiscales.toString().contains("usuario-ficticio"));
+            }
+        }
+    }
+
+    @Test
     public void snapshotContabilizaDecimalesYConservaProductoEnMariaDb() throws Exception {
         try (Fixture escenario = new Fixture()) {
             Assume.assumeTrue(escenario.maria);
@@ -337,7 +453,58 @@ public class PagoFacturaRegressionTest {
             solicitud.setCuotas(null);
             try (Connection conexion = escenario.abrir()) {
                 assertEquals(1, adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(solicitud)).getJSONArray("lineas").length());
-                escenario.sql("INSERT INTO producto_venta_empresa VALUES(2,56,1,'300','S',0)");
+                escenario.sql("INSERT INTO producto_venta_empresa VALUES(2,56,1,'300','S',0,'OTRO')");
+                falla(IllegalArgumentException.class, () -> adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(solicitud)));
+            }
+        }
+    }
+
+    @Test
+    public void cuotaIdentificaElProductoPorCorrelativo() throws Exception {
+        PagoYFactura solicitud = pago();
+        assertEquals(1, PagoFacturaValidacion.solicitud(solicitud).getJSONArray("cuotas").getJSONObject(0).getInt("correlativoProducto"));
+        PagoYFactura.Cuota cuota = solicitud.getCuotas().get(0);
+        cuota.setCorrelativoProducto(null);
+        falla(IllegalArgumentException.class, () -> PagoFacturaValidacion.solicitud(solicitud));
+        cuota.setCorrelativoProducto(0);
+        falla(IllegalArgumentException.class, () -> PagoFacturaValidacion.solicitud(solicitud));
+        cuota.setCorrelativoProducto(1);
+        cuota.setIdNomenclatura("300");
+        try {
+            PagoFacturaValidacion.solicitud(solicitud);
+            fail("idNomenclatura ya no se admite");
+        } catch (IllegalArgumentException excepcion) {
+            assertTrue(excepcion.getMessage().contains("correlativoProducto"));
+        }
+        PagoYFactura texto = JSON.readValue("{\"cuotas\":[{\"correlativoProducto\":\"2\"}]}", PagoYFactura.class);
+        assertEquals(Integer.valueOf(2), texto.getCuotas().get(0).getCorrelativoProducto());
+    }
+
+    @Test
+    public void descripcionDeLineaAnteponeElNombreDelProducto() {
+        assertEquals("MORA - Rechazo por mora", PagoFacturaBackend.descripcionLinea("MORA", "Rechazo por mora"));
+        assertEquals("MORA - Rechazo por mora", PagoFacturaBackend.descripcionLinea("  MORA ", "Rechazo por mora"));
+        assertEquals("Rechazo por mora", PagoFacturaBackend.descripcionLinea(null, "Rechazo por mora"));
+        assertEquals("Rechazo por mora", PagoFacturaBackend.descripcionLinea(" ", "Rechazo por mora"));
+    }
+
+    @Test
+    public void correlativoEligeEntreProductosDeLaMismaCuentaEnMariaDb() throws Exception {
+        try (Fixture escenario = new Fixture()) {
+            Assume.assumeTrue(escenario.maria);
+            escenario.configurar();
+            // Varios productos en la misma cuenta, como los mantenimientos mensuales.
+            escenario.sql("INSERT INTO producto_venta_empresa VALUES(2,56,1,'300','S',0,'CUOTA EXTRA')");
+            escenario.sql("INSERT INTO producto_venta_frases VALUES(2,1,1)");
+            PagoFacturaBackend adaptador = new PagoFacturaBackend();
+            PagoYFactura solicitud = pago();
+            solicitud.getCuotas().get(0).setCorrelativoProducto(2);
+            try (Connection conexion = escenario.abrir()) {
+                JSONObject linea = adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(solicitud)).getJSONArray("lineas").getJSONObject(0);
+                assertEquals(56, linea.getInt("idProducto"));
+                assertEquals("300", linea.getString("idNomenclatura"));
+                assertEquals("CUOTA EXTRA", linea.getString("nombreProducto"));
+                solicitud.getCuotas().get(0).setCorrelativoProducto(99);
                 falla(IllegalArgumentException.class, () -> adaptador.preparar(conexion, PagoFacturaValidacion.solicitud(solicitud)));
             }
         }
@@ -488,6 +655,10 @@ public class PagoFacturaRegressionTest {
 
         public CertificacionResultado certificar(JSONObject datosFiscales, String codigo) throws Exception {
             calls.incrementAndGet();
+            // Solo SIMULADO se delega: nunca abre conexión con INFILE.
+            if (real && "SIMULADO".equals(datosFiscales.optString("modoFel"))) {
+                return delegate.certificar(datosFiscales, codigo);
+            }
             if (inicio != null) {
                 inicio.countDown();
             }
@@ -495,6 +666,14 @@ public class PagoFacturaRegressionTest {
                 throw new Exception("Tiempo de prueba agotado");
             }
             return new CertificacionResultado(tipo, tipo == CertificacionResultado.Tipo.CERTIFICADA ? certificado(codigo).toString() : null);
+        }
+
+        public String pdf(PagoFacturaStore.Operacion operacion, String uuid) {
+            // Solo SIMULADO se delega: el PDF real se descargaría de INFILE.
+            if (real && operacion.snapshot != null && "SIMULADO".equals(operacion.snapshot.optString("modoFel"))) {
+                return delegate.pdf(operacion, uuid);
+            }
+            return null;
         }
 
         public void verificarEsquema(Connection conexion) throws Exception {
@@ -534,6 +713,9 @@ public class PagoFacturaRegressionTest {
     static final class Fixture implements AutoCloseable {
         final String schema = "sopdi_api_test_" + UUID.randomUUID().toString().replace("-", "");
         final String base = System.getProperty("sopdi.test.mariadb.base");
+        // Usuario/clave de la instancia de prueba (por defecto root sin clave).
+        final String usuario = System.getProperty("sopdi.test.mariadb.usuario", "root");
+        final String clave = System.getProperty("sopdi.test.mariadb.clave", "");
         final boolean maria = base != null;
         final String url;
         final PagoFacturaStore store;
@@ -547,7 +729,7 @@ public class PagoFacturaRegressionTest {
                 if (!base.matches("jdbc:mariadb://127[.]0[.]0[.]1:[0-9]+/")) {
                     throw new IllegalArgumentException("Las pruebas solo permiten una instancia local explícita sin esquema");
                 }
-                try (Connection conexion = DriverManager.getConnection(base, "root", ""); Statement sentencia = conexion.createStatement()) {
+                try (Connection conexion = DriverManager.getConnection(base, usuario, clave); Statement sentencia = conexion.createStatement()) {
                     sentencia.execute("CREATE DATABASE " + schema);
                 }
                 url = base + schema;
@@ -586,7 +768,7 @@ public class PagoFacturaRegressionTest {
         }
 
         Connection abrir() throws SQLException {
-            return maria ? DriverManager.getConnection(url, "root", "") : DriverManager.getConnection(url);
+            return maria ? DriverManager.getConnection(url, usuario, clave) : DriverManager.getConnection(url);
         }
 
         PagoFacturaService nuevo() {
@@ -597,6 +779,11 @@ public class PagoFacturaRegressionTest {
             try (Connection conexion = abrir(); Statement sentencia = conexion.createStatement()) {
                 sentencia.execute(sql);
             }
+        }
+
+        void crearFelPrueba() throws Exception {
+            String ddl = Files.readString(Paths.get("src/main/resources/api_fel_prueba_setup.sql"));
+            sql(ddl.substring(ddl.indexOf("CREATE TABLE"), ddl.lastIndexOf(';')));
         }
 
         long count(String tabla) throws Exception {
@@ -630,8 +817,8 @@ public class PagoFacturaRegressionTest {
             sql("INSERT INTO cuentas_contables_default VALUES(1,'100','200')");
             sql("CREATE TABLE contabilidad_nomenclatura_empresa(IdEmpresa BIGINT,IdNomenclatura VARCHAR(20),Estatus VARCHAR(30))");
             sql("INSERT INTO contabilidad_nomenclatura_empresa VALUES(1,'100','HABILITADA'),(1,'200','HABILITADA'),(1,'300','HABILITADA')");
-            sql("CREATE TABLE producto_venta_empresa(CorrelativoProducto INT,IdProducto INT,IdEmpresa BIGINT,IdNomenclatura VARCHAR(20),InfileTipo VARCHAR(5),Especial INT)");
-            sql("INSERT INTO producto_venta_empresa VALUES(1,55,1,'300','S',0)");
+            sql("CREATE TABLE producto_venta_empresa(CorrelativoProducto INT,IdProducto INT,IdEmpresa BIGINT,IdNomenclatura VARCHAR(20),InfileTipo VARCHAR(5),Especial INT,NombreProducto VARCHAR(100))");
+            sql("INSERT INTO producto_venta_empresa VALUES(1,55,1,'300','S',0,'MANTENIMIENTO')");
             sql("CREATE TABLE producto_venta_frases(CorrelativoProducto INT,Frase INT,Escenario INT)");
             sql("INSERT INTO producto_venta_frases VALUES(1,1,1)");
         }
@@ -641,7 +828,7 @@ public class PagoFacturaRegressionTest {
                 if (!schema.matches("sopdi_api_test_[a-f0-9]{32}")) {
                     throw new IllegalStateException("Esquema fuera de pruebas");
                 }
-                try (Connection conexion = DriverManager.getConnection(base, "root", ""); Statement sentencia = conexion.createStatement()) {
+                try (Connection conexion = DriverManager.getConnection(base, usuario, clave); Statement sentencia = conexion.createStatement()) {
                     sentencia.execute("DROP DATABASE " + schema);
                 }
             } else {

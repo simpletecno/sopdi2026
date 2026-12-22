@@ -1,10 +1,12 @@
 package com.simpletecno.sopdi.api.model;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class ContabilidadPartida {
 
+    @Schema(accessMode = Schema.AccessMode.READ_ONLY, description = "Asignado por la base de datos")
     private Long idPartida;
     private String codigoPartida;
     private String fecha;
@@ -26,7 +28,9 @@ public class ContabilidadPartida {
     private Double montoDocumento;
     private Double montoAutorizadoPagar;
     private Double montoAplicarAnticipo;
+    @Schema(accessMode = Schema.AccessMode.READ_ONLY)
     private String archivoNombre;
+    @Schema(accessMode = Schema.AccessMode.READ_ONLY)
     private String archivoTipo;
 
     public Long getIdPartida() { return idPartida; }
